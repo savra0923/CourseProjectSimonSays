@@ -2,8 +2,8 @@ CC = /home/student/rpi-buildroot-2026.08/output/host/bin/aarch64-linux-gcc
 SYSROOT = /home/student/rpi-buildroot-2026.08/output/staging
 
 TARGET = bin/game_engine
-SRC = src/game_engine.c
-HEADER = inc/simon_says.h
+SRC = src/game_engine.c src/sound_manager.c
+HEADER = inc/simon_says.h inc/sound_manager.h
 
 CFLAGS = --sysroot=$(SYSROOT) -Wall -Wextra -I.
 LDFLAGS = -lgpiod

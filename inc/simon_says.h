@@ -4,10 +4,8 @@
 #include <gpiod.h>
 
 #define CHIP_PATH "/dev/gpiochip0"
-#define PWM_CHIP_PATH "/sys/class/pwm/pwmchip0"
 #define CONSUMER "simon_says"
 
-#define PWM_CHANNEL 0
 #define SHORT_BEEP_MS 100
 #define LONG_BEEP_MS 400
 #define BEEP_GAP_MS 100
@@ -37,11 +35,6 @@ struct button {
     struct gpiod_line *line;
     int requested;
     enum led_id led_id;
-};
-
-struct pwm_buzzer {
-    char path[128];
-    int exported;
 };
 
 #endif
