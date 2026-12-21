@@ -1,20 +1,19 @@
 #ifndef SOUND_MANAGER_H
 #define SOUND_MANAGER_H
 
-#include <stdio.h>   // snprintf, perror, fprintf
-#include <string.h>  // strlen
-#include <unistd.h>  // access, write, close, usleep
-#include <fcntl.h>   // open, O_WRONLY
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include "simon_says.h"
+#include <periphery/pwm.h>
 
-#define PWM_CHIP_PATH "/sys/class/pwm/pwmchip0"
+#define PWM_CHIP 0
 #define PWM_CHANNEL 0
 
 struct pwm_buzzer 
 {
-    char path[128];
-    int exported;
+    pwm_t *pwm;
 };
 
 int sound_manager_init(struct pwm_buzzer *buzzer);
