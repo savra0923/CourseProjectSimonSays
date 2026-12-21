@@ -11,6 +11,20 @@
 #include "inc/sound_manager.h"
 #include "inc/input_manager.h"
 
+struct led leds[LED_COUNT] = {
+    [LED_RED]    = {"Red", 10, NULL, 0},
+    [LED_GREEN]  = {"Green", 22, NULL, 0},
+    [LED_BLUE]   = {"Blue", 27, NULL, 0},
+    [LED_YELLOW] = {"Yellow", 17, NULL, 0}
+};
+
+struct button buttons[LED_COUNT] = {
+    {"Red", 21, NULL, 0, LED_RED},
+    {"Green", 20, NULL, 0, LED_GREEN},
+    {"Blue", 16, NULL, 0, LED_BLUE},
+    {"Yellow", 19, NULL, 0, LED_YELLOW}
+};
+
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;

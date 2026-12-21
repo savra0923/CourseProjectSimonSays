@@ -14,7 +14,7 @@ LDLIBS = -lgpiod -lperiphery
 
 all: $(TARGET)
 
-$(TARGET): $(SRC) $(HEADERS)
+$(TARGET): $(SRC) $(HEADER)
 	mkdir -p bin
 	$(CC) $(CFLAGS) $(SRC) -o $@ $(LDFLAGS) $(LDLIBS)
 
