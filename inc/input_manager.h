@@ -11,6 +11,6 @@
 
 int initialize_buttons(struct gpiod_chip *chip, struct button buttons[]);
 int wait_for_button_release(struct button *button);
-int wait_for_button_press(struct button *button);
+int wait_for_button_press(struct button buttons[], enum led_id *pressed);
 
 #endif

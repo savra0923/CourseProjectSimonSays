@@ -285,42 +285,36 @@ int main(void)
 
         while(player_index < sequence_length)
         {
-            for(int i = 0; i < LED_COUNT; i++)
-            {
-                int value = gpiod_line_get_value(buttons[i].line);
+            enum led_id pressed;
 
-                if(value < 0)
+            if(wait_for_button_press(buttons, &pressed) < 0)
+                goto shutdown_failure;
+
+            printf("%s button pressed\n", buttons[pressed].name);
+
+            if(pressed != sequence[player_index])
+            {
+                printf("Wrong answer! Game over.\n");
+                if(game_end_animation(leds, &buzzer) < 0)
                     goto shutdown_failure;
 
-                if(value == 0)
-                {
-                    if(wait_for_button_press(&buttons[i]) < 0)
-                        goto shutdown_failure;
-
-                    printf("%s button pressed\n", buttons[i].name);
-
-                    if(buttons[i].led_id != sequence[player_index])
-                    {
-                        printf("Wrong answer! Game over.\n");
-                        game_end_animation(leds, &buzzer);
-                        goto game_over;
-                    }
-
-                    if(set_button_led(&buttons[i], leds, 1) < 0)
-                        goto shutdown_failure;
-
-                    if(play_color_sound(&buzzer, buttons[i].led_id) < 0)
-                        goto shutdown_failure;
-
-                    if(set_button_led(&buttons[i], leds, 0) < 0)
-                        goto shutdown_failure;
-
-                    player_index++;
-
-                    if(wait_for_button_release(&buttons[i]) < 0)
-                        goto shutdown_failure;
-                }
+                goto game_over;
             }
+
+            if(set_button_led(&buttons[pressed], leds, 1) < 0)
+                goto shutdown_failure;
+
+            if(play_color_sound(&buzzer, pressed) < 0)
+                goto shutdown_failure;
+
+            if(set_button_led(&buttons[pressed], leds, 0) < 0)
+                goto shutdown_failure;
+
+            player_index++;
+
+            if(wait_for_button_release(&buttons[pressed]) < 0)
+                goto shutdown_failure;
+
             usleep(250000);
         }
     }

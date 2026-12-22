@@ -57,25 +57,16 @@ int wait_for_button_release(struct button *button)
     }
 }
 
-int wait_for_button_press(struct button *button)
+int wait_for_button_press(struct button buttons[], enum led_id *pressed)
 {
-    int value;
+    if (buttons == NULL || pressed == NULL)
+        return -1;
 
     while (1)
     {
-        value = gpiod_line_get_value(button->line);
-
-        if (value < 0)
+        for (int i = 0; i < LED_COUNT; i++)
         {
-            perror("Failed to read button GPIO");
-            return -1;
-        }
-
-        if (value == 0)
-        {
-            usleep(DEBOUNCE_MS * 1000);
-
-            value = gpiod_line_get_value(button->line);
+            int value = gpiod_line_get_value(buttons[i].line);
 
             if (value < 0)
             {
@@ -83,8 +74,24 @@ int wait_for_button_press(struct button *button)
                 return -1;
             }
 
-            if (value == 0)
-                return 0;
+            if (value == 0)  /* pressed: buttons use pull-ups */
+            {
+                usleep(DEBOUNCE_MS * 1000);
+
+                value = gpiod_line_get_value(buttons[i].line);
+
+                if (value < 0)
+                {
+                    perror("Failed to read button GPIO");
+                    return -1;
+                }
+
+                if (value == 0)
+                {
+                    *pressed = buttons[i].led_id;
+                    return 0;
+                }
+            }
         }
 
         usleep(POLL_INTERVAL_MS * 1000);
