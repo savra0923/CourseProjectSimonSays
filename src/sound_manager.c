@@ -1,17 +1,21 @@
+#include <errno.h>
+#include <string.h>
+
 #include "inc/sound_manager.h"
+#include "inc/logger.h"
 
 int sound_manager_init(struct pwm_buzzer *buzzer)
 {
     buzzer->pwm = pwm_new();
     if(buzzer->pwm == NULL) 
     {
-        perror("pwm_new");
+        print_and_log(LOG_ERR, "pwm_new: %s", strerror(errno));
         return -1;
     }
 
     if(pwm_open(buzzer->pwm, PWM_CHIP, PWM_CHANNEL) < 0) 
     {
-        fprintf(stderr, "pwm_open(): %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "pwm_open(): %s", pwm_errmsg(buzzer->pwm));
         pwm_free(buzzer->pwm);
         buzzer->pwm = NULL;
         return -1;
@@ -27,25 +31,25 @@ int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int
 
     if(pwm_disable(buzzer->pwm) < 0) 
     {
-        fprintf(stderr, "Failed to disable PWM: %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "Failed to disable PWM: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
     if(pwm_set_frequency(buzzer->pwm, frequency_hz) < 0) 
     {
-        fprintf(stderr, "Failed to set PWM frequency: %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "Failed to set PWM frequency: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
     if (pwm_set_duty_cycle(buzzer->pwm, 0.50) < 0) 
     {
-        fprintf(stderr, "Failed to set PWM duty cycle: %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "Failed to set PWM duty cycle: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
     if(pwm_enable(buzzer->pwm) < 0) 
     {
-        fprintf(stderr, "Failed to enable PWM: %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "Failed to enable PWM: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
@@ -53,7 +57,7 @@ int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int
 
     if(pwm_disable(buzzer->pwm) < 0) 
     {
-        fprintf(stderr, "Failed to disable PWM: %s\n", pwm_errmsg(buzzer->pwm));
+        print_and_log(LOG_ERR, "Failed to disable PWM: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
@@ -77,7 +81,7 @@ int play_color_sound(struct pwm_buzzer *buzzer, enum led_id color)
             return play_tone(buzzer, 784, 200);
 
         default:
-            fprintf(stderr, "Unknown color\n");
+            print_and_log(LOG_ERR, "Unknown color");
             return -1;
     }
 }

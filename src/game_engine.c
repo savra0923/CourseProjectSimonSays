@@ -1,4 +1,5 @@
-#include <stdio.h>
+#include <errno.h>
+#include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
@@ -8,6 +9,8 @@
 #include "inc/sound_manager.h"
 #include "inc/input_manager.h"
 #include "inc/led_manager.h"
+#include "inc/logger.h"
+#include "inc/stats_manager.h"
 
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
@@ -19,7 +22,7 @@ int initialize_sequence(void)
     sequence = malloc(INITIAL_SEQUENCE_CAPACITY * sizeof(*sequence));
 
     if (sequence == NULL) {
-        perror("Failed to allocate sequence");
+        print_and_log(LOG_ERR, "Failed to allocate sequence: %s", strerror(errno));
         return -1;
     }
 
@@ -104,7 +107,7 @@ static int initialize(struct led_manager *leds, struct input_manager *inputs, st
 
     if(!*chip) 
     {
-        perror("Failed to open GPIO chip");
+        print_and_log(LOG_ERR, "Failed to open GPIO chip: %s", strerror(errno));
         return -1;
     }
 
@@ -120,6 +123,7 @@ static int initialize(struct led_manager *leds, struct input_manager *inputs, st
     if(initialize_sequence() < 0)
         return -1;
 
+    syslog(LOG_INFO, "Game initialization complete.");
     return 0;
 }
 
@@ -148,7 +152,7 @@ int generate_sequence(void)
 
         if(temp == NULL) 
         {
-            perror("Failed to resize sequence");
+            print_and_log(LOG_ERR, "Failed to resize sequence: %s", strerror(errno));
             return -1;
         }
 
@@ -168,20 +172,27 @@ int main(void)
     struct pwm_buzzer buzzer = {0};
     struct led_manager leds = {0};
     struct input_manager inputs = {0};
+    struct run_stats run = {0};
     int player_index = 0;
 
+    openlog("simon_says_logs", LOG_PID, LOG_USER);
+    syslog(LOG_INFO, "New run starts");
+
     srand((int)time(NULL));
+    syslog(LOG_INFO, "Random seed initialized");
 
     if(initialize(&leds, &inputs, &chip, &buzzer) < 0)
     {
+        print_and_log(LOG_ERR, "Game could not start");
         cleanup(&leds, &inputs, chip, &buzzer);
+        closelog();
         return EXIT_FAILURE;
     }
 
     if(game_start_animation(&leds, &buzzer) < 0)
         goto shutdown_failure;
 
-    printf("Simon Says - Game Started!\n");
+    print_and_log(LOG_INFO, "Simon Says - Game Started!");
 
     while(1)
     {
@@ -189,7 +200,7 @@ int main(void)
         if(generate_sequence() < 0)
             goto shutdown_failure;
 
-        printf("\nLevel: %u\n", sequence_length);
+        print_and_log(LOG_INFO, "Level: %d", sequence_length);
 
         for(int i = 0; i < sequence_length; i++)
         {
@@ -206,6 +217,7 @@ int main(void)
         {
             enum led_id pressed;
 
+            long wait_started_ms = current_time_ms();
             int wait_result = wait_for_button_press(&inputs, &pressed, RESPONSE_TIMEOUT_MS);
 
             if(wait_result < 0)
@@ -213,7 +225,7 @@ int main(void)
 
             if(wait_result == BUTTON_TIMEOUT)
             {
-                printf("Too slow! Game over.\n");
+                print_and_log(LOG_INFO, "Too slow! Game over.");
                 end_reason = "timeout";
                 if(game_end_animation(&leds, &buzzer) < 0)
                     goto shutdown_failure;
@@ -221,17 +233,20 @@ int main(void)
                 goto game_over;
             }
 
-            printf("%s button pressed\n", led_name(pressed));
+            long reaction_ms = current_time_ms() - wait_started_ms;
+            syslog(LOG_INFO, "%s button pressed after %ld ms", led_name(pressed), reaction_ms);
 
             if(pressed != sequence[player_index])
             {
-                printf("Wrong answer! Game over.\n");
+                print_and_log(LOG_INFO, "Wrong answer! Game over.");
                 end_reason = "wrong button";
                 if(game_end_animation(&leds, &buzzer) < 0)
                     goto shutdown_failure;
 
                 goto game_over;
             }
+
+            add_reaction_time(&run, reaction_ms);
 
             if(set_led(&leds, pressed, 1) < 0)
                 goto shutdown_failure;
@@ -252,12 +267,21 @@ int main(void)
     }
 
 game_over:
-    printf("Final score: %u\n", sequence_length - 1);
+    run.score = sequence_length - 1;
+    run.end_reason = end_reason;
+
+    print_and_log(LOG_INFO, "Game over: reason=%s, final score=%d, average reaction=%ld ms, fastest=%ld ms",
+                  run.end_reason, run.score, average_reaction_ms(&run), run.fastest_reaction_ms);
+    save_stats(&run);
 
     cleanup(&leds, &inputs, chip, &buzzer);
+    syslog(LOG_INFO, "Shutdown Successful");
+    closelog();
     return EXIT_SUCCESS;
 
 shutdown_failure:
+    print_and_log(LOG_ERR, "Game stopped because of an error");
     cleanup(&leds, &inputs, chip, &buzzer);
+    closelog();
     return EXIT_FAILURE;
 }

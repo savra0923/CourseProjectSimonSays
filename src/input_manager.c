@@ -1,12 +1,14 @@
-#include <stdio.h>
+#include <errno.h>
+#include <string.h>
 #include <unistd.h>
 #include <time.h>
 
 #include "inc/input_manager.h"
+#include "inc/logger.h"
 
 static const unsigned int button_gpios[LED_COUNT] = {21, 20, 16, 19};
 
-static long current_time_ms(void)
+long current_time_ms(void)
 {
     struct timespec now;
 
@@ -18,7 +20,7 @@ int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
 {
     if(chip == NULL || manager == NULL) 
     {
-        fprintf(stderr, "initialize_buttons: invalid argument\n");
+        print_and_log(LOG_ERR, "initialize_buttons: invalid argument");
         return -1;
     }
 
@@ -33,14 +35,14 @@ int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
         manager->lines[i] = gpiod_chip_get_line(chip, button_gpios[i]);
         if (manager->lines[i] == NULL) 
         {
-            perror("Failed to get button GPIO line");
+            print_and_log(LOG_ERR, "Failed to get button GPIO line: %s", strerror(errno));
             cleanup_buttons(manager);
             return -1;
         }
 
         if (gpiod_line_request_input_flags(manager->lines[i], CONSUMER, GPIOD_LINE_REQUEST_FLAG_BIAS_PULL_UP) < 0) 
         {
-            perror("Failed to request button GPIO");
+            print_and_log(LOG_ERR, "Failed to request button GPIO: %s", strerror(errno));
             manager->lines[i] = NULL;
             cleanup_buttons(manager);
             return -1;
@@ -62,7 +64,7 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
         int value = gpiod_line_get_value(manager->lines[color]);
         if(value < 0) 
         {
-            perror("Failed to read button GPIO");
+            print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
             return -1;
         }
 
@@ -72,7 +74,7 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
             value = gpiod_line_get_value(manager->lines[color]);
             if(value < 0) 
             {
-                perror("Failed to read button GPIO");
+                print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
                 return -1;
             }
             if(value == 1)
@@ -100,7 +102,7 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, i
             int value = gpiod_line_get_value(manager->lines[i]);
             if(value < 0) 
             {
-                perror("Failed to read button GPIO");
+                print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
                 return -1;
             }
 
@@ -110,7 +112,7 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, i
                 value = gpiod_line_get_value(manager->lines[i]);
                 if(value < 0) 
                 {
-                    perror("Failed to read button GPIO");
+                    print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
                     return -1;
                 }
 

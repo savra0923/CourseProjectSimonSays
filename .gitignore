@@ -59,6 +59,7 @@ dkms.conf
 *.exe
 *.so
 *.a
+*.pdf
 .vscode/
 build/
 /bin/

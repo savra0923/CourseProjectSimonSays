@@ -7,12 +7,16 @@ TARGET = bin/game_engine
 SRC = src/game_engine.c \
 	  src/sound_manager.c \
       src/input_manager.c \
-	  src/led_manager.c
+	  src/led_manager.c \
+	  src/logger.c \
+	  src/stats_manager.c
 
 HEADER = inc/simon_says.h \
 		 inc/sound_manager.h \
          inc/input_manager.h \
-		 inc/led_manager.h
+		 inc/led_manager.h \
+		 inc/logger.h \
+		 inc/stats_manager.h
 
 CFLAGS = --sysroot=$(SYSROOT) -Wall -Wextra -I.
 LDFLAGS = -L$(SYSROOT)/usr/lib

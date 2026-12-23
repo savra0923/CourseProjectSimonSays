@@ -1,6 +1,8 @@
-#include <stdio.h>
+#include <errno.h>
+#include <string.h>
 
 #include "inc/led_manager.h"
+#include "inc/logger.h"
 
 static const unsigned int led_gpios[LED_COUNT] = {10, 22, 27, 17};
 static const char *const led_names[LED_COUNT] = {
@@ -11,7 +13,7 @@ int initialize_leds(struct gpiod_chip *chip, struct led_manager *manager)
 {
     if(chip == NULL || manager == NULL) 
     {
-        fprintf(stderr, "initialize_leds: invalid argument\n");
+        print_and_log(LOG_ERR, "initialize_leds: invalid argument");
         return -1;
     }
 
@@ -26,14 +28,14 @@ int initialize_leds(struct gpiod_chip *chip, struct led_manager *manager)
         manager->lines[i] = gpiod_chip_get_line(chip, led_gpios[i]);
         if(manager->lines[i] == NULL) 
         {
-            perror("Failed to get LED GPIO line");
+            print_and_log(LOG_ERR, "Failed to get LED GPIO line: %s", strerror(errno));
             cleanup_leds(manager);
             return -1;
         }
 
         if(gpiod_line_request_output(manager->lines[i], CONSUMER, 0) < 0) 
         {
-            perror("Failed to request LED GPIO");
+            print_and_log(LOG_ERR, "Failed to request LED GPIO: %s", strerror(errno));
             manager->lines[i] = NULL;
             cleanup_leds(manager);
             return -1;
@@ -48,13 +50,13 @@ int set_led(struct led_manager *manager, enum led_id color, int value)
 {
     if(manager == NULL || color < LED_RED || color >= LED_COUNT || (value != 0 && value != 1) || !manager->requested[color]) 
     {
-        fprintf(stderr, "set_led: invalid LED or output value\n");
+        print_and_log(LOG_ERR, "set_led: invalid LED or output value");
         return -1;
     }
 
     if(gpiod_line_set_value(manager->lines[color], value) < 0) 
     {
-        perror("Failed to set LED GPIO");
+        print_and_log(LOG_ERR, "Failed to set LED GPIO: %s", strerror(errno));
         return -1;
     }
 
