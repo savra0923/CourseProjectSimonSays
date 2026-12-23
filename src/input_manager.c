@@ -1,9 +1,18 @@
 #include <stdio.h>
 #include <unistd.h>
+#include <time.h>
 
 #include "inc/input_manager.h"
 
 static const unsigned int button_gpios[LED_COUNT] = {21, 20, 16, 19};
+
+static long current_time_ms(void)
+{
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 
 int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
 {
@@ -74,12 +83,14 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
     }
 }
 
-int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, int timeout_ms)
 {
     if(manager == NULL || pressed == NULL)
         return -1;
 
-    while (1) 
+    long deadline_ms = current_time_ms() + timeout_ms;
+
+    while(current_time_ms() < deadline_ms)
     {
         for(int i = 0; i < LED_COUNT; i++) 
         {
@@ -113,6 +124,7 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
 
         usleep(POLL_INTERVAL_MS * 1000);
     }
+    return BUTTON_TIMEOUT;
 }
 
 void cleanup_buttons(struct input_manager *manager)

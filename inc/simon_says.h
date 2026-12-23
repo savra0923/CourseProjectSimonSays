@@ -13,6 +13,7 @@
 #define POLL_INTERVAL_MS 10
 
 #define INITIAL_SEQUENCE_CAPACITY 5
+#define RESPONSE_TIMEOUT_MS 5000
 
 enum led_id {
     LED_RED,

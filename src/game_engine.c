@@ -12,6 +12,7 @@
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;
+const char *end_reason = "";
 
 int initialize_sequence(void)
 {
@@ -205,14 +206,27 @@ int main(void)
         {
             enum led_id pressed;
 
-            if(wait_for_button_press(&inputs, &pressed) < 0)
+            int wait_result = wait_for_button_press(&inputs, &pressed, RESPONSE_TIMEOUT_MS);
+
+            if(wait_result < 0)
                 goto shutdown_failure;
+
+            if(wait_result == BUTTON_TIMEOUT)
+            {
+                printf("Too slow! Game over.\n");
+                end_reason = "timeout";
+                if(game_end_animation(&leds, &buzzer) < 0)
+                    goto shutdown_failure;
+
+                goto game_over;
+            }
 
             printf("%s button pressed\n", led_name(pressed));
 
             if(pressed != sequence[player_index])
             {
                 printf("Wrong answer! Game over.\n");
+                end_reason = "wrong button";
                 if(game_end_animation(&leds, &buzzer) < 0)
                     goto shutdown_failure;
 
