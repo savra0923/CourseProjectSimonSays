@@ -1,58 +1,17 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 #include <time.h>
-#include <fcntl.h>
-#include <errno.h>
 #include <gpiod.h>
 
 #include "inc/simon_says.h"
 #include "inc/sound_manager.h"
 #include "inc/input_manager.h"
-
-struct led leds[LED_COUNT] = {
-    [LED_RED]    = {"Red", 10, NULL, 0},
-    [LED_GREEN]  = {"Green", 22, NULL, 0},
-    [LED_BLUE]   = {"Blue", 27, NULL, 0},
-    [LED_YELLOW] = {"Yellow", 17, NULL, 0}
-};
-
-struct button buttons[LED_COUNT] = {
-    {"Red", 21, NULL, 0, LED_RED},
-    {"Green", 20, NULL, 0, LED_GREEN},
-    {"Blue", 16, NULL, 0, LED_BLUE},
-    {"Yellow", 19, NULL, 0, LED_YELLOW}
-};
+#include "inc/led_manager.h"
 
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;
-
-/* Initialize all LED GPIOs */
-static int initialize_leds(struct gpiod_chip *chip, struct led leds[])
-{
-    for(int i = 0; i < LED_COUNT; i++) 
-    {
-
-        leds[i].line = gpiod_chip_get_line(chip, leds[i].gpio);
-
-        if(!leds[i].line) 
-        {
-            perror("Failed to get LED GPIO line");
-            return -1;
-        }
-
-        if(gpiod_line_request_output(leds[i].line, CONSUMER, 0) < 0) 
-        {
-            perror("Failed to request LED GPIO");
-            return -1;
-        }
-        leds[i].requested = 1;
-    }
-
-    return 0;
-}
 
 int initialize_sequence(void)
 {
@@ -69,32 +28,13 @@ int initialize_sequence(void)
     return 0;
 }
 
-/* Turn an LED on or off */
-static int set_led(struct led *led, int value)
-{
-    if(gpiod_line_set_value(led->line, value) < 0) 
-    {
-        perror("Failed to set LED GPIO");
-        return -1;
-    }
-
-    return 0;
-}
-
-/* Control the LED associated with a button */
-static int set_button_led(const struct button *button, struct led leds[], int value)
-{
-    struct led *led = &leds[button->led_id];
-    return set_led(led, value);
-}
-
-static int game_end_animation(struct led leds[], struct pwm_buzzer *buzzer)
+static int game_end_animation(struct led_manager *leds, struct pwm_buzzer *buzzer)
 {
     for(int repeat = 0; repeat < 2; repeat++)
     {
         for(int i = 0; i < LED_COUNT; i++)
         {
-            if(set_led(&leds[i], 1) < 0)
+            if(set_led(leds, (enum led_id)i, 1) < 0)
                 return -1;
         }
 
@@ -105,7 +45,7 @@ static int game_end_animation(struct led leds[], struct pwm_buzzer *buzzer)
 
         for(int i = 0; i < LED_COUNT; i++)
         {
-            if(set_led(&leds[i], 0) < 0)
+            if(set_led(leds, (enum led_id)i, 0) < 0)
                 return -1;
         }
 
@@ -115,21 +55,21 @@ static int game_end_animation(struct led leds[], struct pwm_buzzer *buzzer)
     return 0;
 }
 
-static int game_start_animation(struct led leds[], struct pwm_buzzer *buzzer)
+static int game_start_animation(struct led_manager *leds, struct pwm_buzzer *buzzer)
 {
     /* First: Light each LED in order, twice */
     for (int repeat = 0; repeat < 2; repeat++)
     {
         for(int i = 0; i < LED_COUNT; i++)
         {
-            if(set_led(&leds[i], 1) < 0)
+            if(set_led(leds, (enum led_id)i, 1) < 0)
                 return -1;
 
             if(play_color_sound(buzzer, (enum led_id)i) < 0)
                 return -1;
             usleep(200000);
 
-            if(set_led(&leds[i], 0) < 0)
+            if(set_led(leds, (enum led_id)i, 0) < 0)
                 return -1;
 
             usleep(100000);
@@ -141,25 +81,10 @@ static int game_start_animation(struct led leds[], struct pwm_buzzer *buzzer)
     return 0;
 }
 
-static void cleanup(struct led leds[], struct button buttons[], struct gpiod_chip *chip, struct pwm_buzzer *buzzer)
+static void cleanup(struct led_manager *leds, struct input_manager *inputs, struct gpiod_chip *chip, struct pwm_buzzer *buzzer)
 {
-    for(int i = 0; i < LED_COUNT; i++) 
-    {
-        if(leds[i].requested) 
-        {
-            (void)gpiod_line_set_value(leds[i].line, 0);
-            gpiod_line_release(leds[i].line);
-            leds[i].requested = 0;
-            leds[i].line = NULL;
-        }
-
-        if(buttons[i].requested) 
-        {
-            gpiod_line_release(buttons[i].line);
-            buttons[i].requested = 0;
-            buttons[i].line = NULL;
-        }
-    }
+    cleanup_buttons(inputs);
+    cleanup_leds(leds);
 
     cleanup_buzzer(buzzer);
 
@@ -172,7 +97,7 @@ static void cleanup(struct led leds[], struct button buttons[], struct gpiod_chi
     sequence_capacity = 0;
 }
 
-static int initialize(struct led leds[], struct button buttons[], struct gpiod_chip **chip, struct pwm_buzzer *buzzer)
+static int initialize(struct led_manager *leds, struct input_manager *inputs, struct gpiod_chip **chip, struct pwm_buzzer *buzzer)
 {
     *chip = gpiod_chip_open(CHIP_PATH);
 
@@ -185,7 +110,7 @@ static int initialize(struct led leds[], struct button buttons[], struct gpiod_c
     if(initialize_leds(*chip, leds) < 0)
         return -1;
 
-    if(initialize_buttons(*chip, buttons) < 0)
+    if(initialize_buttons(*chip, inputs) < 0)
         return -1;
 
     if(sound_manager_init(buzzer) < 0)
@@ -197,39 +122,30 @@ static int initialize(struct led leds[], struct button buttons[], struct gpiod_c
     return 0;
 }
 
-/* Turn on an LED by name for a specified duration */
-int light_led(struct led leds[], const char *name, struct pwm_buzzer *buzzer, unsigned int duration_ms)
+/* Turn on a color LED for a specified duration */
+static int light_led(struct led_manager *leds, enum led_id color, struct pwm_buzzer *buzzer, unsigned int duration_ms)
 {
-    for(int i = 0; i < LED_COUNT; i++) 
+    if(set_led(leds, color, 1) < 0)
+        return -1;
+
+    if(play_color_sound(buzzer, color) < 0) 
     {
-        if(strcmp(leds[i].name, name) == 0) 
-        {
-            if(set_led(&leds[i], 1) < 0)
-                return -1;
-
-            if(play_color_sound(buzzer, (enum led_id)i)) 
-            {
-                set_led(&leds[i], 0);
-                return -1;
-            }
-
-            usleep(duration_ms * 1000);
-
-            return set_led(&leds[i], 0);
-        }
+        (void)set_led(leds, color, 0);
+        return -1;
     }
-    fprintf(stderr, "LED '%s' not found\n", name);
-    return -1;
+
+    usleep(duration_ms * 1000);
+    return set_led(leds, color, 0);
 }
 
 int generate_sequence(void)
 {
     if(sequence_length >= sequence_capacity) 
     {
-        int new_capacity = sequence_capacity + 10;
+        int new_capacity = sequence_capacity + INITIAL_SEQUENCE_CAPACITY;
         enum led_id *temp = realloc(sequence, new_capacity * sizeof(*sequence));
 
-        if (temp == NULL) 
+        if(temp == NULL) 
         {
             perror("Failed to resize sequence");
             return -1;
@@ -249,32 +165,34 @@ int main(void)
 {
     struct gpiod_chip *chip = NULL;
     struct pwm_buzzer buzzer = {0};
+    struct led_manager leds = {0};
+    struct input_manager inputs = {0};
     int player_index = 0;
 
     srand((int)time(NULL));
 
-    if (initialize(leds, buttons, &chip, &buzzer) < 0)
+    if(initialize(&leds, &inputs, &chip, &buzzer) < 0)
     {
-        cleanup(leds, buttons, chip, &buzzer);
+        cleanup(&leds, &inputs, chip, &buzzer);
         return EXIT_FAILURE;
     }
 
-    if (game_start_animation(leds, &buzzer) < 0)
+    if(game_start_animation(&leds, &buzzer) < 0)
         goto shutdown_failure;
 
     printf("Simon Says - Game Started!\n");
 
-    while (1)
+    while(1)
     {
         /* Phase 1: Generate and display sequence */
-        if (generate_sequence() < 0)
+        if(generate_sequence() < 0)
             goto shutdown_failure;
 
         printf("\nLevel: %u\n", sequence_length);
 
         for(int i = 0; i < sequence_length; i++)
         {
-            if (light_led(leds, leds[sequence[i]].name, &buzzer, 500) < 0)
+            if(light_led(&leds, sequence[i], &buzzer, 500) < 0)
                 goto shutdown_failure;
 
             usleep(250000); /* Gap between colors */
@@ -287,32 +205,32 @@ int main(void)
         {
             enum led_id pressed;
 
-            if(wait_for_button_press(buttons, &pressed) < 0)
+            if(wait_for_button_press(&inputs, &pressed) < 0)
                 goto shutdown_failure;
 
-            printf("%s button pressed\n", buttons[pressed].name);
+            printf("%s button pressed\n", led_name(pressed));
 
             if(pressed != sequence[player_index])
             {
                 printf("Wrong answer! Game over.\n");
-                if(game_end_animation(leds, &buzzer) < 0)
+                if(game_end_animation(&leds, &buzzer) < 0)
                     goto shutdown_failure;
 
                 goto game_over;
             }
 
-            if(set_button_led(&buttons[pressed], leds, 1) < 0)
+            if(set_led(&leds, pressed, 1) < 0)
                 goto shutdown_failure;
 
             if(play_color_sound(&buzzer, pressed) < 0)
                 goto shutdown_failure;
 
-            if(set_button_led(&buttons[pressed], leds, 0) < 0)
+            if(set_led(&leds, pressed, 0) < 0)
                 goto shutdown_failure;
 
             player_index++;
 
-            if(wait_for_button_release(&buttons[pressed]) < 0)
+            if(wait_for_button_release(&inputs, pressed) < 0)
                 goto shutdown_failure;
 
             usleep(250000);
@@ -322,10 +240,10 @@ int main(void)
 game_over:
     printf("Final score: %u\n", sequence_length - 1);
 
-    cleanup(leds, buttons, chip, &buzzer);
+    cleanup(&leds, &inputs, chip, &buzzer);
     return EXIT_SUCCESS;
 
 shutdown_failure:
-    cleanup(leds, buttons, chip, &buzzer);
+    cleanup(&leds, &inputs, chip, &buzzer);
     return EXIT_FAILURE;
 }

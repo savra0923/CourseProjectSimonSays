@@ -1,55 +1,72 @@
+#include <stdio.h>
+#include <unistd.h>
+
 #include "inc/input_manager.h"
 
-int initialize_buttons(struct gpiod_chip *chip, struct button buttons[])
-{
-    for(int i = 0; i < LED_COUNT; i++)
-    {
-        buttons[i].line = gpiod_chip_get_line(chip, buttons[i].gpio);
+static const unsigned int button_gpios[LED_COUNT] = {21, 20, 16, 19};
 
-        if(!buttons[i].line) 
+int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
+{
+    if(chip == NULL || manager == NULL) 
+    {
+        fprintf(stderr, "initialize_buttons: invalid argument\n");
+        return -1;
+    }
+
+    for(int i = 0; i < LED_COUNT; i++) 
+    {
+        manager->lines[i] = NULL;
+        manager->requested[i] = 0;
+    }
+
+    for (int i = 0; i < LED_COUNT; i++) 
+    {
+        manager->lines[i] = gpiod_chip_get_line(chip, button_gpios[i]);
+        if (manager->lines[i] == NULL) 
         {
             perror("Failed to get button GPIO line");
+            cleanup_buttons(manager);
             return -1;
         }
 
-        if(gpiod_line_request_input_flags(buttons[i].line, CONSUMER, GPIOD_LINE_REQUEST_FLAG_BIAS_PULL_UP) < 0) 
+        if (gpiod_line_request_input_flags(manager->lines[i], CONSUMER, GPIOD_LINE_REQUEST_FLAG_BIAS_PULL_UP) < 0) 
         {
             perror("Failed to request button GPIO");
+            manager->lines[i] = NULL;
+            cleanup_buttons(manager);
             return -1;
         }
-        buttons[i].requested = 1;
+        manager->requested[i] = 1;
     }
 
     return 0;
 }
 
-int wait_for_button_release(struct button *button)
+int wait_for_button_release(struct input_manager *manager, enum led_id color)
 {
-    int value;
+    if(manager == NULL || color < LED_RED || color >= LED_COUNT ||
+        !manager->requested[color])
+        return -1;
 
-    while (1)
+    while(1) 
     {
-        value = gpiod_line_get_value(button->line);
-
-        if (value < 0)
+        int value = gpiod_line_get_value(manager->lines[color]);
+        if(value < 0) 
         {
             perror("Failed to read button GPIO");
             return -1;
         }
 
-        if (value == 1)
+        if(value == 1) 
         {
             usleep(DEBOUNCE_MS * 1000);
-
-            value = gpiod_line_get_value(button->line);
-
-            if (value < 0)
+            value = gpiod_line_get_value(manager->lines[color]);
+            if(value < 0) 
             {
                 perror("Failed to read button GPIO");
                 return -1;
             }
-
-            if (value == 1)
+            if(value == 1)
                 return 0;
         }
 
@@ -57,43 +74,59 @@ int wait_for_button_release(struct button *button)
     }
 }
 
-int wait_for_button_press(struct button buttons[], enum led_id *pressed)
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
 {
-    if (buttons == NULL || pressed == NULL)
+    if(manager == NULL || pressed == NULL)
         return -1;
 
-    while (1)
+    while (1) 
     {
-        for (int i = 0; i < LED_COUNT; i++)
+        for(int i = 0; i < LED_COUNT; i++) 
         {
-            int value = gpiod_line_get_value(buttons[i].line);
+            if(!manager->requested[i])
+                return -1;
 
-            if (value < 0)
+            int value = gpiod_line_get_value(manager->lines[i]);
+            if(value < 0) 
             {
                 perror("Failed to read button GPIO");
                 return -1;
             }
 
-            if (value == 0)  /* pressed: buttons use pull-ups */
+            if(value == 0) 
             {
                 usleep(DEBOUNCE_MS * 1000);
-
-                value = gpiod_line_get_value(buttons[i].line);
-
-                if (value < 0)
+                value = gpiod_line_get_value(manager->lines[i]);
+                if(value < 0) 
                 {
                     perror("Failed to read button GPIO");
                     return -1;
                 }
 
-                if (value == 0)
+                if(value == 0) 
                 {
-                    *pressed = buttons[i].led_id;
+                    *pressed = (enum led_id)i;
                     return 0;
                 }
             }
         }
 
         usleep(POLL_INTERVAL_MS * 1000);
+    }
+}
+
+void cleanup_buttons(struct input_manager *manager)
+{
+    if(manager == NULL)
+        return;
+
+    for(int i = 0; i < LED_COUNT; i++) 
+    {
+        if(!manager->requested[i])
+            continue;
+
+        gpiod_line_release(manager->lines[i]);
+        manager->requested[i] = 0;
+        manager->lines[i] = NULL;
     }
 }

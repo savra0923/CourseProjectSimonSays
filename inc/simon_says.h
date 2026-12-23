@@ -12,7 +12,7 @@
 #define DEBOUNCE_MS 20
 #define POLL_INTERVAL_MS 10
 
-#define INITIAL_SEQUENCE_CAPACITY 10
+#define INITIAL_SEQUENCE_CAPACITY 5
 
 enum led_id {
     LED_RED,
@@ -20,21 +20,6 @@ enum led_id {
     LED_BLUE,
     LED_YELLOW,
     LED_COUNT
-};
-
-struct led {
-    const char *name;
-    unsigned int gpio;
-    struct gpiod_line *line;
-    int requested;
-};
-
-struct button {
-    const char *name;
-    unsigned int gpio;
-    struct gpiod_line *line;
-    int requested;
-    enum led_id led_id;
 };
 
 #endif

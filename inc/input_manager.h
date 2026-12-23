@@ -2,15 +2,16 @@
 #ifndef INPUT_MANAGER_H
 #define INPUT_MANAGER_H
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <gpiod.h>
 #include "simon_says.h"
 
+struct input_manager {
+    struct gpiod_line *lines[LED_COUNT];
+    int requested[LED_COUNT];
+};
 
-int initialize_buttons(struct gpiod_chip *chip, struct button buttons[]);
-int wait_for_button_release(struct button *button);
-int wait_for_button_press(struct button buttons[], enum led_id *pressed);
+int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager);
+int wait_for_button_release(struct input_manager *manager, enum led_id color);
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed);
+void cleanup_buttons(struct input_manager *manager);
 
 #endif
