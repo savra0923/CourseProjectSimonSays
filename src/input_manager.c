@@ -59,7 +59,7 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
         !manager->requested[color])
         return -1;
 
-    while(1) 
+    while(!stop_requested)
     {
         int value = gpiod_line_get_value(manager->lines[color]);
         if(value < 0) 
@@ -83,6 +83,8 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
 
         usleep(POLL_INTERVAL_MS * 1000);
     }
+
+    return -1;  /* asked to stop */
 }
 
 int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, int timeout_ms)
@@ -92,8 +94,11 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, i
 
     long deadline_ms = current_time_ms() + timeout_ms;
 
-    while(current_time_ms() < deadline_ms)
+    while(timeout_ms == WAIT_FOREVER || current_time_ms() < deadline_ms)
     {
+        if(stop_requested)
+            return -1;
+
         for(int i = 0; i < LED_COUNT; i++) 
         {
             if(!manager->requested[i])

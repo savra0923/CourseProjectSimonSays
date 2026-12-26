@@ -17,6 +17,8 @@ static int sequence_length = 0;
 static int sequence_capacity = 10;
 const char *end_reason = "";
 
+volatile sig_atomic_t stop_requested = 0;
+
 int initialize_sequence(void)
 {
     sequence = malloc(INITIAL_SEQUENCE_CAPACITY * sizeof(*sequence));
@@ -166,31 +168,41 @@ int generate_sequence(void)
     return 0;
 }
 
-int main(void)
+/* Runs when we receive SIGTERM (init.d stop) or SIGINT (Ctrl+C) */
+static void handle_stop_signal(int signal_number)
 {
-    struct gpiod_chip *chip = NULL;
-    struct pwm_buzzer buzzer = {0};
-    struct led_manager leds = {0};
-    struct input_manager inputs = {0};
+    (void)signal_number;
+    stop_requested = 1;
+}
+
+/* After power on the clock says 1970 until NTP sets it */
+static void wait_for_valid_clock(void)
+{
+    for(int seconds = 0; time(NULL) < EARLIEST_VALID_TIME; seconds++)
+    {
+        if(stop_requested)
+            return;
+
+        if(seconds == MAX_CLOCK_WAIT_SECONDS)
+        {
+            print_and_log(LOG_ERR, "The clock is not set, dates will be wrong");
+            return;
+        }
+
+        sleep(1);
+    }
+}
+
+/* Plays one game. Returns 0 when it ends normally, -1 on an error or a stop request */
+static int play_game(struct led_manager *leds, struct input_manager *inputs, struct pwm_buzzer *buzzer)
+{
     struct run_stats run = {0};
     int player_index = 0;
 
-    openlog("simon_says_logs", LOG_PID, LOG_USER);
-    syslog(LOG_INFO, "New run starts");
+    sequence_length = 0;
 
-    srand((int)time(NULL));
-    syslog(LOG_INFO, "Random seed initialized");
-
-    if(initialize(&leds, &inputs, &chip, &buzzer) < 0)
-    {
-        print_and_log(LOG_ERR, "Game could not start");
-        cleanup(&leds, &inputs, chip, &buzzer);
-        closelog();
-        return EXIT_FAILURE;
-    }
-
-    if(game_start_animation(&leds, &buzzer) < 0)
-        goto shutdown_failure;
+    if(game_start_animation(leds, buzzer) < 0)
+        return -1;
 
     print_and_log(LOG_INFO, "Simon Says - Game Started!");
 
@@ -198,14 +210,14 @@ int main(void)
     {
         /* Phase 1: Generate and display sequence */
         if(generate_sequence() < 0)
-            goto shutdown_failure;
+            return -1;
 
         print_and_log(LOG_INFO, "Level: %d", sequence_length);
 
         for(int i = 0; i < sequence_length; i++)
         {
-            if(light_led(&leds, sequence[i], &buzzer, 500) < 0)
-                goto shutdown_failure;
+            if(light_led(leds, sequence[i], buzzer, 500) < 0)
+                return -1;
 
             usleep(250000); /* Gap between colors */
         }
@@ -218,17 +230,17 @@ int main(void)
             enum led_id pressed;
 
             long wait_started_ms = current_time_ms();
-            int wait_result = wait_for_button_press(&inputs, &pressed, RESPONSE_TIMEOUT_MS);
+            int wait_result = wait_for_button_press(inputs, &pressed, RESPONSE_TIMEOUT_MS);
 
             if(wait_result < 0)
-                goto shutdown_failure;
+                return -1;
 
             if(wait_result == BUTTON_TIMEOUT)
             {
                 print_and_log(LOG_INFO, "Too slow! Game over.");
                 end_reason = "timeout";
-                if(game_end_animation(&leds, &buzzer) < 0)
-                    goto shutdown_failure;
+                if(game_end_animation(leds, buzzer) < 0)
+                    return -1;
 
                 goto game_over;
             }
@@ -236,31 +248,36 @@ int main(void)
             long reaction_ms = current_time_ms() - wait_started_ms;
             syslog(LOG_INFO, "%s button pressed after %ld ms", led_name(pressed), reaction_ms);
 
+            /* Show the pressed color, right or wrong */
+            if(set_led(leds, pressed, 1) < 0)
+                return -1;
+
+            if(play_color_sound(buzzer, pressed) < 0)
+                return -1;
+
+            if(set_led(leds, pressed, 0) < 0)
+                return -1;
+
             if(pressed != sequence[player_index])
             {
+                usleep(250000);  /* a short gap before the game over animation */
                 print_and_log(LOG_INFO, "Wrong answer! Game over.");
                 end_reason = "wrong button";
-                if(game_end_animation(&leds, &buzzer) < 0)
-                    goto shutdown_failure;
+                if(game_end_animation(leds, buzzer) < 0)
+                    return -1;
+
+                /* so a held button does not start the next game */
+                if(wait_for_button_release(inputs, pressed) < 0)
+                    return -1;
 
                 goto game_over;
             }
 
             add_reaction_time(&run, reaction_ms);
-
-            if(set_led(&leds, pressed, 1) < 0)
-                goto shutdown_failure;
-
-            if(play_color_sound(&buzzer, pressed) < 0)
-                goto shutdown_failure;
-
-            if(set_led(&leds, pressed, 0) < 0)
-                goto shutdown_failure;
-
             player_index++;
 
-            if(wait_for_button_release(&inputs, pressed) < 0)
-                goto shutdown_failure;
+            if(wait_for_button_release(inputs, pressed) < 0)
+                return -1;
 
             usleep(250000);
         }
@@ -274,14 +291,73 @@ game_over:
                   run.end_reason, run.score, average_reaction_ms(&run), run.fastest_reaction_ms);
     save_stats(&run);
 
-    cleanup(&leds, &inputs, chip, &buzzer);
-    syslog(LOG_INFO, "Shutdown Successful");
-    closelog();
-    return EXIT_SUCCESS;
+    return 0;
+}
 
-shutdown_failure:
-    print_and_log(LOG_ERR, "Game stopped because of an error");
+int main(void)
+{
+    struct gpiod_chip *chip = NULL;
+    struct pwm_buzzer buzzer = {0};
+    struct led_manager leds = {0};
+    struct input_manager inputs = {0};
+    struct sigaction stop_action = {0};
+    int exit_code = EXIT_SUCCESS;
+
+    /* Messages between games go to the system log, not to a game's log */
+    openlog("simon_says", LOG_PID, LOG_USER);
+
+    stop_action.sa_handler = handle_stop_signal;
+    sigaction(SIGTERM, &stop_action, NULL);
+    sigaction(SIGINT, &stop_action, NULL);
+
+    if(initialize(&leds, &inputs, &chip, &buzzer) < 0)
+    {
+        print_and_log(LOG_ERR, "Game could not start");
+        cleanup(&leds, &inputs, chip, &buzzer);
+        closelog();
+        return EXIT_FAILURE;
+    }
+
+    wait_for_valid_clock();
+    srand((int)time(NULL));
+
+    while(!stop_requested)
+    {
+        enum led_id pressed;
+
+        print_and_log(LOG_INFO, "Press any button to start");
+
+        if(wait_for_button_press(&inputs, &pressed, WAIT_FOREVER) < 0 ||
+           wait_for_button_release(&inputs, pressed) < 0)
+            break;
+
+        delete_old_logs();
+        closelog();
+        open_game_log();  /* this game gets its own log file */
+        int game_result = play_game(&leds, &inputs, &buzzer);
+        if(game_result < 0 && stop_requested)
+            print_and_log(LOG_INFO, "Game stopped before it ended");
+        closelog();
+        openlog("simon_says", LOG_PID, LOG_USER);
+
+        if(game_result < 0)
+            break;
+    }
+
+    /* We only get here after a stop request or an error */
+    if(stop_requested)
+    {
+        print_and_log(LOG_INFO, "Stopped");
+        stop_requested = 0;  /* otherwise the animation would end immediately */
+        game_end_animation(&leds, &buzzer);
+    }
+    else
+    {
+        print_and_log(LOG_ERR, "Game stopped because of an error");
+        exit_code = EXIT_FAILURE;
+    }
+
     cleanup(&leds, &inputs, chip, &buzzer);
     closelog();
-    return EXIT_FAILURE;
+    return exit_code;
 }

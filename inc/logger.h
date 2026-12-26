@@ -5,6 +5,16 @@
 
 #define MAX_MESSAGE_LENGTH 256
 
+#define LOGS_FOLDER "/root/simon_says/logs"  /* the same folder as in rsyslog.conf */
+#define MAX_GAME_LOGS 10
+
+/* Connects to syslog with a name that includes the start time, for example
+   simon_says_2026-12-26_16-30-05. rsyslog uses it as the log file's name. */
+void open_game_log(void);
+
+/* Deletes the oldest game logs, so that with the new one there are MAX_GAME_LOGS */
+void delete_old_logs(void);
+
 /* Prints a message to the screen and sends it to syslog.
    message_type: LOG_INFO or LOG_ERR. The rest works like printf.
    Do not end the text with \n, it is added automatically. */
