@@ -18,17 +18,22 @@ HEADER = inc/simon_says.h \
 		 inc/logger.h \
 		 inc/stats_manager.h
 
-CFLAGS = --sysroot=$(SYSROOT) -Wall -Wextra -I.
+CFLAGS = --sysroot=$(SYSROOT) -Wall -Wextra
 LDFLAGS = -L$(SYSROOT)/usr/lib
 LDLIBS = -lgpiod -lperiphery
 
-.PHONY: all clean
+.PHONY: all install clean
 
 all: $(TARGET)
 
 $(TARGET): $(SRC) $(HEADER)
 	mkdir -p bin
-	$(CC) $(CFLAGS) $(SRC) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CFLAGS) -I. $(SRC) -o $@ $(LDFLAGS) $(LDLIBS)
+
+# Buildroot calls this. DESTDIR is the folder that becomes the Pi's filesystem
+install: $(TARGET)
+	install -D -m 0755 $(TARGET) $(DESTDIR)/root/simon_says/game_engine
+	install -D -m 0644 system/simon_says.conf $(DESTDIR)/etc/rsyslog.d/simon_says.conf
 
 clean:
 	rm -f $(TARGET)
