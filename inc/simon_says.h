@@ -18,7 +18,7 @@
 #define WAIT_FOREVER -1
 
 #define EARLIEST_VALID_TIME 1767225600  /* 2026-01-01: an earlier clock is not set yet */
-#define MAX_CLOCK_WAIT_SECONDS 60
+#define MAX_CLOCK_WAIT_SECONDS 20
 
 /* Becomes 1 when we are asked to stop (init.d stop, or Ctrl+C) */
 extern volatile sig_atomic_t stop_requested;

@@ -15,15 +15,37 @@
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;
-const char *end_reason = "";
 
 volatile sig_atomic_t stop_requested = 0;
+
+/* What the game is doing right now */
+enum game_state {
+    STATE_IDLE,            /* waiting for a player */
+    STATE_START_GAME,      /* new log file and start animation */
+    STATE_SHOW_SEQUENCE,   /* add one color and show the whole sequence */
+    STATE_WAIT_FOR_INPUT,  /* waiting for the player to press a button */
+    STATE_CHECK_INPUT,     /* was it the right button? */
+    STATE_GAME_OVER,       /* animation, score and statistics */
+    STATE_EXIT             /* stop request or error: leave the program */
+};
+
+/* Everything the states need to share */
+struct simon_game {
+    struct led_manager leds;
+    struct input_manager inputs;
+    struct pwm_buzzer buzzer;
+    struct run_stats run;   /* statistics of the current game */
+    int player_index;       /* which color of the sequence the player must press now */
+    enum led_id pressed;    /* the last button pressed */
+    long reaction_ms;       /* how long that press took */
+};
 
 int initialize_sequence(void)
 {
     sequence = malloc(INITIAL_SEQUENCE_CAPACITY * sizeof(*sequence));
 
-    if (sequence == NULL) {
+    if(sequence == NULL) 
+    {
         print_and_log(LOG_ERR, "Failed to allocate sequence: %s", strerror(errno));
         return -1;
     }
@@ -193,113 +215,177 @@ static void wait_for_valid_clock(void)
     }
 }
 
-/* Plays one game. Returns 0 when it ends normally, -1 on an error or a stop request */
-static int play_game(struct led_manager *leds, struct input_manager *inputs, struct pwm_buzzer *buzzer)
-{
-    struct run_stats run = {0};
-    int player_index = 0;
+/* ---- The states. Each function does its job and returns the next state ---- */
 
+static enum game_state idle(struct simon_game *game)
+{
+    print_and_log(LOG_INFO, "Press any button to start");
+
+    if(wait_for_button_press(&game->inputs, &game->pressed, WAIT_FOREVER) < 0)
+        return STATE_EXIT;
+
+    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
+        return STATE_EXIT;
+
+    return STATE_START_GAME;
+}
+
+static enum game_state start_game(struct simon_game *game)
+{
+    delete_old_logs();
+    closelog();
+    open_game_log();  /* this game gets its own log file */
+
+    /* Forget the previous game */
+    memset(&game->run, 0, sizeof(game->run));
     sequence_length = 0;
 
-    if(game_start_animation(leds, buzzer) < 0)
-        return -1;
+    if(game_start_animation(&game->leds, &game->buzzer) < 0)
+        return STATE_EXIT;
 
     print_and_log(LOG_INFO, "Simon Says - Game Started!");
+    return STATE_SHOW_SEQUENCE;
+}
 
-    while(1)
+static enum game_state show_sequence(struct simon_game *game)
+{
+    if(generate_sequence() < 0)
+        return STATE_EXIT;
+
+    print_and_log(LOG_INFO, "Level: %d", sequence_length);
+
+    for(int i = 0; i < sequence_length; i++)
     {
-        /* Phase 1: Generate and display sequence */
-        if(generate_sequence() < 0)
-            return -1;
+        if(light_led(&game->leds, sequence[i], &game->buzzer, 500) < 0)
+            return STATE_EXIT;
 
-        print_and_log(LOG_INFO, "Level: %d", sequence_length);
-
-        for(int i = 0; i < sequence_length; i++)
-        {
-            if(light_led(leds, sequence[i], buzzer, 500) < 0)
-                return -1;
-
-            usleep(250000); /* Gap between colors */
-        }
-
-        /* Phase 2: Wait for player input */
-        player_index = 0;
-
-        while(player_index < sequence_length)
-        {
-            enum led_id pressed;
-
-            long wait_started_ms = current_time_ms();
-            int wait_result = wait_for_button_press(inputs, &pressed, RESPONSE_TIMEOUT_MS);
-
-            if(wait_result < 0)
-                return -1;
-
-            if(wait_result == BUTTON_TIMEOUT)
-            {
-                print_and_log(LOG_INFO, "Too slow! Game over.");
-                end_reason = "timeout";
-                if(game_end_animation(leds, buzzer) < 0)
-                    return -1;
-
-                goto game_over;
-            }
-
-            long reaction_ms = current_time_ms() - wait_started_ms;
-            syslog(LOG_INFO, "%s button pressed after %ld ms", led_name(pressed), reaction_ms);
-
-            /* Show the pressed color, right or wrong */
-            if(set_led(leds, pressed, 1) < 0)
-                return -1;
-
-            if(play_color_sound(buzzer, pressed) < 0)
-                return -1;
-
-            if(set_led(leds, pressed, 0) < 0)
-                return -1;
-
-            if(pressed != sequence[player_index])
-            {
-                usleep(250000);  /* a short gap before the game over animation */
-                print_and_log(LOG_INFO, "Wrong answer! Game over.");
-                end_reason = "wrong button";
-                if(game_end_animation(leds, buzzer) < 0)
-                    return -1;
-
-                /* so a held button does not start the next game */
-                if(wait_for_button_release(inputs, pressed) < 0)
-                    return -1;
-
-                goto game_over;
-            }
-
-            add_reaction_time(&run, reaction_ms);
-            player_index++;
-
-            if(wait_for_button_release(inputs, pressed) < 0)
-                return -1;
-
-            usleep(250000);
-        }
+        usleep(250000); /* Gap between colors */
     }
 
-game_over:
-    run.score = sequence_length - 1;
-    run.end_reason = end_reason;
+    game->player_index = 0;
+    return STATE_WAIT_FOR_INPUT;
+}
 
+static enum game_state wait_for_input(struct simon_game *game)
+{
+    long wait_started_ms = current_time_ms();
+    int wait_result = wait_for_button_press(&game->inputs, &game->pressed, RESPONSE_TIMEOUT_MS);
+
+    if(wait_result < 0)
+        return STATE_EXIT;
+
+    if(wait_result == BUTTON_TIMEOUT)
+    {
+        print_and_log(LOG_INFO, "Too slow! Game over.");
+        game->run.end_reason = "timeout";
+        return STATE_GAME_OVER;
+    }
+
+    game->reaction_ms = current_time_ms() - wait_started_ms;
+    syslog(LOG_INFO, "%s button pressed after %ld ms", led_name(game->pressed), game->reaction_ms);
+    return STATE_CHECK_INPUT;
+}
+
+static enum game_state check_input(struct simon_game *game)
+{
+    /* Show the pressed color, right or wrong */
+    if(light_led(&game->leds, game->pressed, &game->buzzer, 0) < 0)
+        return STATE_EXIT;
+
+    if(game->pressed != sequence[game->player_index])
+    {
+        usleep(250000);  /* a short gap before the game over animation */
+        print_and_log(LOG_INFO, "Wrong answer! Game over.");
+        game->run.end_reason = "wrong button";
+        return STATE_GAME_OVER;
+    }
+
+    add_reaction_time(&game->run, game->reaction_ms);
+    game->player_index++;
+
+    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
+        return STATE_EXIT;
+
+    usleep(250000);
+
+    if(game->player_index == sequence_length)
+        return STATE_SHOW_SEQUENCE;   /* finished this level */
+
+    return STATE_WAIT_FOR_INPUT;      /* more colors to press */
+}
+
+static enum game_state game_over(struct simon_game *game)
+{
+    if(game_end_animation(&game->leds, &game->buzzer) < 0)
+        return STATE_EXIT;
+
+    /* so a held button does not start the next game */
+    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
+        return STATE_EXIT;
+
+    game->run.score = sequence_length - 1;
     print_and_log(LOG_INFO, "Game over: reason=%s, final score=%d, average reaction=%ld ms, fastest=%ld ms",
-                  run.end_reason, run.score, average_reaction_ms(&run), run.fastest_reaction_ms);
-    save_stats(&run);
+                  game->run.end_reason, game->run.score,
+                  average_reaction_ms(&game->run), game->run.fastest_reaction_ms);
+    save_stats(&game->run);
 
-    return 0;
+    /* Messages between games go to the system log again */
+    closelog();
+    openlog("simon_says", LOG_PID, LOG_USER);
+    return STATE_IDLE;
+}
+
+/* The state machine: runs one state after another, until STATE_EXIT */
+static void run_state_machine(struct simon_game *game)
+{
+    enum game_state state = STATE_IDLE;
+
+    while(state != STATE_EXIT)
+    {
+        enum game_state next_state = STATE_EXIT;
+
+        switch(state)
+        {
+            case STATE_IDLE:
+                next_state = idle(game);
+                break;
+            case STATE_START_GAME:
+                next_state = start_game(game);
+                break;
+            case STATE_SHOW_SEQUENCE:
+                next_state = show_sequence(game);
+                break;
+            case STATE_WAIT_FOR_INPUT:
+                next_state = wait_for_input(game);
+                break;
+            case STATE_CHECK_INPUT:
+                next_state = check_input(game);
+                break;
+            case STATE_GAME_OVER:
+                next_state = game_over(game);
+                break;
+            case STATE_EXIT:
+                break;
+        }
+
+        /* Stopped in the middle of a game? Say so in that game's log */
+        if(next_state == STATE_EXIT && state != STATE_IDLE)
+        {
+            if(stop_requested)
+                print_and_log(LOG_INFO, "Game stopped before it ended");
+
+            closelog();
+            openlog("simon_says", LOG_PID, LOG_USER);
+        }
+
+        state = next_state;
+    }
 }
 
 int main(void)
 {
     struct gpiod_chip *chip = NULL;
-    struct pwm_buzzer buzzer = {0};
-    struct led_manager leds = {0};
-    struct input_manager inputs = {0};
+    struct simon_game game = {0};
     struct sigaction stop_action = {0};
     int exit_code = EXIT_SUCCESS;
 
@@ -310,10 +396,10 @@ int main(void)
     sigaction(SIGTERM, &stop_action, NULL);
     sigaction(SIGINT, &stop_action, NULL);
 
-    if(initialize(&leds, &inputs, &chip, &buzzer) < 0)
+    if(initialize(&game.leds, &game.inputs, &chip, &game.buzzer) < 0)
     {
         print_and_log(LOG_ERR, "Game could not start");
-        cleanup(&leds, &inputs, chip, &buzzer);
+        cleanup(&game.leds, &game.inputs, chip, &game.buzzer);
         closelog();
         return EXIT_FAILURE;
     }
@@ -321,35 +407,14 @@ int main(void)
     wait_for_valid_clock();
     srand((int)time(NULL));
 
-    while(!stop_requested)
-    {
-        enum led_id pressed;
-
-        print_and_log(LOG_INFO, "Press any button to start");
-
-        if(wait_for_button_press(&inputs, &pressed, WAIT_FOREVER) < 0 ||
-           wait_for_button_release(&inputs, pressed) < 0)
-            break;
-
-        delete_old_logs();
-        closelog();
-        open_game_log();  /* this game gets its own log file */
-        int game_result = play_game(&leds, &inputs, &buzzer);
-        if(game_result < 0 && stop_requested)
-            print_and_log(LOG_INFO, "Game stopped before it ended");
-        closelog();
-        openlog("simon_says", LOG_PID, LOG_USER);
-
-        if(game_result < 0)
-            break;
-    }
+    run_state_machine(&game);
 
     /* We only get here after a stop request or an error */
     if(stop_requested)
     {
         print_and_log(LOG_INFO, "Stopped");
         stop_requested = 0;  /* otherwise the animation would end immediately */
-        game_end_animation(&leds, &buzzer);
+        game_end_animation(&game.leds, &game.buzzer);
     }
     else
     {
@@ -357,7 +422,7 @@ int main(void)
         exit_code = EXIT_FAILURE;
     }
 
-    cleanup(&leds, &inputs, chip, &buzzer);
+    cleanup(&game.leds, &game.inputs, chip, &game.buzzer);
     closelog();
     return exit_code;
 }
