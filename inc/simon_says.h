@@ -3,6 +3,7 @@
 
 #include <gpiod.h>
 #include <signal.h>
+#include <stdatomic.h>
 
 #define CHIP_PATH "/dev/gpiochip0"
 #define CONSUMER "simon_says"
@@ -20,8 +21,9 @@
 #define EARLIEST_VALID_TIME 1767225600  /* 2026-01-01: an earlier clock is not set yet */
 #define MAX_CLOCK_WAIT_SECONDS 20
 
-/* Becomes 1 when we are asked to stop (init.d stop, or Ctrl+C) */
-extern volatile sig_atomic_t stop_requested;
+/* Becomes 1 when we are asked to stop (init.d stop, or Ctrl+C).
+   atomic: it is safe to use from several threads and from the signal handler */
+extern atomic_int stop_requested;
 
 enum led_id {
     LED_RED,

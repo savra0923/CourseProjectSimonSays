@@ -7,6 +7,7 @@ TARGET = bin/game_engine
 SRC = src/game_engine.c \
 	  src/sound_manager.c \
       src/input_manager.c \
+	  src/button_queue.c \
 	  src/led_manager.c \
 	  src/logger.c \
 	  src/stats_manager.c
@@ -15,6 +16,7 @@ HEADER = inc/simon_says.h \
 		 inc/game_engine.h \
 		 inc/sound_manager.h \
          inc/input_manager.h \
+		 inc/button_queue.h \
 		 inc/led_manager.h \
 		 inc/logger.h \
 		 inc/stats_manager.h
@@ -29,7 +31,7 @@ all: $(TARGET)
 
 $(TARGET): $(SRC) $(HEADER)
 	mkdir -p bin
-	$(CC) $(CFLAGS) -I. $(SRC) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CFLAGS) -pthread -I. $(SRC) -o $@ $(LDFLAGS) $(LDLIBS)
 
 # Buildroot calls this. DESTDIR is the folder that becomes the Pi's filesystem
 install: $(TARGET)

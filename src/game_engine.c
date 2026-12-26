@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
 #include <gpiod.h>
 
 #include "inc/game_engine.h"
@@ -12,7 +13,7 @@ static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;
 
-volatile sig_atomic_t stop_requested = 0;
+atomic_int stop_requested = 0;
 
 int initialize_sequence(void)
 {
@@ -193,12 +194,12 @@ static void wait_for_valid_clock(void)
 
 static enum game_state idle(struct simon_game *game)
 {
+    struct button_press press;
+
     print_and_log(LOG_INFO, "Press any button to start");
 
-    if(wait_for_button_press(&game->inputs, &game->pressed, WAIT_FOREVER) < 0)
-        return STATE_EXIT;
-
-    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
+    queue_clear(&game->button_presses);  /* ignore presses made during the animation */
+    if(queue_pop(&game->button_presses, &press, WAIT_FOREVER) < 0)
         return STATE_EXIT;
 
     return STATE_START_GAME;
@@ -236,26 +237,32 @@ static enum game_state show_sequence(struct simon_game *game)
         usleep(250000); /* Gap between colors */
     }
 
+    queue_clear(&game->button_presses);  /* ignore presses made during the sequence */
     game->player_index = 0;
     return STATE_WAIT_FOR_INPUT;
 }
 
 static enum game_state wait_for_input(struct simon_game *game)
 {
+    struct button_press press;
     long wait_started_ms = current_time_ms();
-    int wait_result = wait_for_button_press(&game->inputs, &game->pressed, RESPONSE_TIMEOUT_MS);
+    int wait_result = queue_pop(&game->button_presses, &press, RESPONSE_TIMEOUT_MS);
 
     if(wait_result < 0)
         return STATE_EXIT;
 
-    if(wait_result == BUTTON_TIMEOUT)
+    if(wait_result == QUEUE_TIMEOUT)
     {
         print_and_log(LOG_INFO, "Too slow! Game over.");
         game->run.end_reason = "timeout";
         return STATE_GAME_OVER;
     }
 
-    game->reaction_ms = current_time_ms() - wait_started_ms;
+    game->pressed = press.color;
+    game->reaction_ms = press.time_ms - wait_started_ms;
+    if(game->reaction_ms < 0)   /* pressed early, while the last color was still showing */
+        game->reaction_ms = 0;
+
     syslog(LOG_INFO, "%s button pressed after %ld ms", led_name(game->pressed), game->reaction_ms);
     return STATE_CHECK_INPUT;
 }
@@ -277,9 +284,6 @@ static enum game_state check_input(struct simon_game *game)
     add_reaction_time(&game->run, game->reaction_ms);
     game->player_index++;
 
-    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
-        return STATE_EXIT;
-
     usleep(250000);
 
     if(game->player_index == sequence_length)
@@ -291,10 +295,6 @@ static enum game_state check_input(struct simon_game *game)
 static enum game_state game_over(struct simon_game *game)
 {
     if(game_end_animation(&game->leds, &game->buzzer) < 0)
-        return STATE_EXIT;
-
-    /* so a held button does not start the next game */
-    if(wait_for_button_release(&game->inputs, game->pressed) < 0)
         return STATE_EXIT;
 
     game->run.score = sequence_length - 1;
@@ -356,6 +356,67 @@ static void run_state_machine(struct simon_game *game)
     }
 }
 
+/* ---- The threads ---- */
+
+/* Input thread: watches the buttons and puts every press in the queue */
+static void *input_thread_main(void *argument)
+{
+    struct simon_game *game = argument;
+    struct button_press press;
+
+    while(wait_for_button_press(&game->inputs, &press.color) == 0)
+    {
+        press.time_ms = current_time_ms();
+        queue_push(&game->button_presses, press);
+
+        /* so holding a button counts as one press */
+        if(wait_for_button_release(&game->inputs, press.color) < 0)
+            break;
+    }
+
+    /* Stop request or error: wake the game thread, so it does not wait forever */
+    queue_close(&game->button_presses);
+    return NULL;
+}
+
+/* Game thread: runs the state machine */
+static void *game_thread_main(void *argument)
+{
+    struct simon_game *game = argument;
+
+    run_state_machine(game);
+    return NULL;
+}
+
+/* Starts both threads and waits until they finish. Returns -1 on an error */
+static int run_threads(struct simon_game *game)
+{
+    pthread_t input_thread;
+    pthread_t game_thread;
+    int result = 0;
+
+    if(pthread_create(&input_thread, NULL, input_thread_main, game) != 0)
+    {
+        print_and_log(LOG_ERR, "Failed to create the input thread");
+        return -1;
+    }
+
+    if(pthread_create(&game_thread, NULL, game_thread_main, game) != 0)
+    {
+        print_and_log(LOG_ERR, "Failed to create the game thread");
+        result = -1;
+    }
+    else
+        pthread_join(game_thread, NULL);  /* wait for the game to end */
+
+    if(!stop_requested)      /* nobody asked to stop, so it ended because of an error */
+        result = -1;
+
+    stop_requested = 1;      /* make sure the input thread ends too */
+    pthread_join(input_thread, NULL);
+    return result;
+}
+
 int main(void)
 {
     struct gpiod_chip *chip = NULL;
@@ -370,10 +431,18 @@ int main(void)
     sigaction(SIGTERM, &stop_action, NULL);
     sigaction(SIGINT, &stop_action, NULL);
 
+    if(queue_init(&game.button_presses) < 0)
+    {
+        print_and_log(LOG_ERR, "Failed to initialize the button queue");
+        closelog();
+        return EXIT_FAILURE;
+    }
+
     if(initialize(&game.leds, &game.inputs, &chip, &game.buzzer) < 0)
     {
         print_and_log(LOG_ERR, "Game could not start");
         cleanup(&game.leds, &game.inputs, chip, &game.buzzer);
+        queue_destroy(&game.button_presses);
         closelog();
         return EXIT_FAILURE;
     }
@@ -381,10 +450,8 @@ int main(void)
     wait_for_valid_clock();
     srand((int)time(NULL));
 
-    run_state_machine(&game);
-
-    /* We only get here after a stop request or an error */
-    if(stop_requested)
+    /* This returns only after a stop request or an error */
+    if(run_threads(&game) == 0)
     {
         print_and_log(LOG_INFO, "Stopped");
         stop_requested = 0;  /* otherwise the animation would end immediately */
@@ -397,6 +464,7 @@ int main(void)
     }
 
     cleanup(&game.leds, &game.inputs, chip, &game.buzzer);
+    queue_destroy(&game.button_presses);
     closelog();
     return exit_code;
 }

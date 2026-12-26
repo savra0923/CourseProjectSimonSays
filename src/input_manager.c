@@ -87,18 +87,13 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
     return -1;  /* asked to stop */
 }
 
-int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, int timeout_ms)
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
 {
     if(manager == NULL || pressed == NULL)
         return -1;
 
-    long deadline_ms = current_time_ms() + timeout_ms;
-
-    while(timeout_ms == WAIT_FOREVER || current_time_ms() < deadline_ms)
+    while(!stop_requested)
     {
-        if(stop_requested)
-            return -1;
-
         for(int i = 0; i < LED_COUNT; i++) 
         {
             if(!manager->requested[i])
@@ -131,7 +126,8 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, i
 
         usleep(POLL_INTERVAL_MS * 1000);
     }
-    return BUTTON_TIMEOUT;
+
+    return -1;  /* asked to stop */
 }
 
 void cleanup_buttons(struct input_manager *manager)

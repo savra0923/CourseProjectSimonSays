@@ -1,0 +1,118 @@
+#include <errno.h>
+#include <time.h>
+
+#include "inc/button_queue.h"
+
+int queue_init(struct button_queue *queue)
+{
+    pthread_condattr_t attributes;
+
+    queue->oldest_index = 0;
+    queue->waiting_count = 0;
+    queue->is_closed = 0;
+
+    if(pthread_mutex_init(&queue->mutex, NULL) != 0)
+        return -1;
+
+    /* Timeouts use CLOCK_MONOTONIC, so NTP changing the clock cannot break them */
+    pthread_condattr_init(&attributes);
+    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+    int result = pthread_cond_init(&queue->queue_changed, &attributes);
+    pthread_condattr_destroy(&attributes);
+
+    if(result != 0)
+    {
+        pthread_mutex_destroy(&queue->mutex);
+        return -1;
+    }
+
+    return 0;
+}
+
+/* Called by the input thread: add one press */
+void queue_push(struct button_queue *queue, struct button_press press)
+{
+    pthread_mutex_lock(&queue->mutex);
+
+    if(queue->waiting_count < QUEUE_SIZE)  /* if full, drop the press */
+    {
+        int free_index = (queue->oldest_index + queue->waiting_count) % QUEUE_SIZE;
+
+        queue->presses[free_index] = press;
+        queue->waiting_count++;
+        pthread_cond_signal(&queue->queue_changed);
+    }
+
+    pthread_mutex_unlock(&queue->mutex);
+}
+
+/* Called by the game thread: take the oldest press, sleeping until there is one.
+   timeout_ms: how long to wait, or WAIT_FOREVER.
+   Returns 0 on success, QUEUE_TIMEOUT if no press came in time, -1 if the queue is closed. */
+int queue_pop(struct button_queue *queue, struct button_press *press, int timeout_ms)
+{
+    struct timespec deadline;
+    int wait_result = 0;
+    int result = -1;
+
+    /* The moment to give up: now + timeout_ms */
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
+    if(timeout_ms != WAIT_FOREVER)
+    {
+        deadline.tv_sec += timeout_ms / 1000;
+        deadline.tv_nsec += (timeout_ms % 1000) * 1000000L;
+        if(deadline.tv_nsec >= 1000000000L)
+        {
+            deadline.tv_sec++;
+            deadline.tv_nsec -= 1000000000L;
+        }
+    }
+
+    pthread_mutex_lock(&queue->mutex);
+
+    while(queue->waiting_count == 0 && !queue->is_closed && wait_result != ETIMEDOUT)
+    {
+        if(timeout_ms == WAIT_FOREVER)
+            pthread_cond_wait(&queue->queue_changed, &queue->mutex);
+        else
+            wait_result = pthread_cond_timedwait(&queue->queue_changed, &queue->mutex, &deadline);
+    }
+
+    if(queue->is_closed)
+        result = -1;
+    else if(queue->waiting_count == 0)
+        result = QUEUE_TIMEOUT;
+    else
+    {
+        *press = queue->presses[queue->oldest_index];
+        queue->oldest_index = (queue->oldest_index + 1) % QUEUE_SIZE;
+        queue->waiting_count--;
+        result = 0;
+    }
+
+    pthread_mutex_unlock(&queue->mutex);
+    return result;
+}
+
+/* Forget every waiting press */
+void queue_clear(struct button_queue *queue)
+{
+    pthread_mutex_lock(&queue->mutex);
+    queue->waiting_count = 0;
+    pthread_mutex_unlock(&queue->mutex);
+}
+
+/* Announce that no more presses will come */
+void queue_close(struct button_queue *queue)
+{
+    pthread_mutex_lock(&queue->mutex);
+    queue->is_closed = 1;
+    pthread_cond_signal(&queue->queue_changed);
+    pthread_mutex_unlock(&queue->mutex);
+}
+
+void queue_destroy(struct button_queue *queue)
+{
+    pthread_cond_destroy(&queue->queue_changed);
+    pthread_mutex_destroy(&queue->mutex);
+}

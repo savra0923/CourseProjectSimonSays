@@ -4,8 +4,6 @@
 
 #include "simon_says.h"
 
-#define BUTTON_TIMEOUT 1
-
 struct input_manager {
     struct gpiod_line *lines[LED_COUNT];
     int requested[LED_COUNT];
@@ -13,7 +11,7 @@ struct input_manager {
 
 int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager);
 int wait_for_button_release(struct input_manager *manager, enum led_id color);
-int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, int timeout_ms);
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed);
 long current_time_ms(void);
 void cleanup_buttons(struct input_manager *manager);
 
