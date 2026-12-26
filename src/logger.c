@@ -49,6 +49,8 @@ void delete_old_logs(void)
             snprintf(path, sizeof(path), "%s/%s", LOGS_FOLDER, logs[i]->d_name);
             if(unlink(path) < 0)
                 print_and_log(LOG_ERR, "Failed to delete %s: %s", path, strerror(errno));
+            else
+                syslog(LOG_INFO, "Deleted old log %s", logs[i]->d_name);
         }
 
         free(logs[i]);

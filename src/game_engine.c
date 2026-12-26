@@ -113,11 +113,17 @@ static int initialize(struct led_manager *leds, struct input_manager *inputs, st
     if(initialize_leds(*chip, leds) < 0)
         return -1;
 
+    syslog(LOG_INFO, "LEDs are ready");
+
     if(initialize_buttons(*chip, inputs) < 0)
         return -1;
 
+    syslog(LOG_INFO, "Buttons are ready");
+
     if(sound_manager_init(buzzer) < 0)
         return -1;
+
+    syslog(LOG_INFO, "Buzzer is ready");
 
     if(initialize_sequence() < 0)
         return -1;
@@ -160,6 +166,7 @@ int generate_sequence(void)
     }
 
     sequence[sequence_length] = rand() % LED_COUNT;
+    syslog(LOG_INFO, "New color in the sequence: %s", led_name(sequence[sequence_length]));
     sequence_length++;
 
     return 0;
@@ -175,6 +182,11 @@ static void handle_stop_signal(int signal_number)
 /* After power on the clock says 1970 until NTP sets it */
 static void wait_for_valid_clock(void)
 {
+    if(time(NULL) >= EARLIEST_VALID_TIME)
+        return;
+
+    syslog(LOG_INFO, "Waiting for the clock to be set");
+
     for(int seconds = 0; time(NULL) < EARLIEST_VALID_TIME; seconds++)
     {
         if(stop_requested)
@@ -188,6 +200,8 @@ static void wait_for_valid_clock(void)
 
         sleep(1);
     }
+
+    syslog(LOG_INFO, "The clock is set");
 }
 
 /* ---- The states. Each function does its job and returns the next state ---- */
@@ -254,6 +268,8 @@ static enum game_state wait_for_input(struct simon_game *game)
     if(wait_result == QUEUE_TIMEOUT)
     {
         print_and_log(LOG_INFO, "Too slow! Game over.");
+        syslog(LOG_INFO, "No press in %d ms, expected %s",
+               RESPONSE_TIMEOUT_MS, led_name(sequence[game->player_index]));
         game->run.end_reason = "timeout";
         return STATE_GAME_OVER;
     }
@@ -277,12 +293,15 @@ static enum game_state check_input(struct simon_game *game)
     {
         usleep(250000);  /* a short gap before the game over animation */
         print_and_log(LOG_INFO, "Wrong answer! Game over.");
+        syslog(LOG_INFO, "Expected %s, but %s was pressed",
+               led_name(sequence[game->player_index]), led_name(game->pressed));
         game->run.end_reason = "wrong button";
         return STATE_GAME_OVER;
     }
 
     add_reaction_time(&game->run, game->reaction_ms);
     game->player_index++;
+    syslog(LOG_INFO, "Correct (%d of %d)", game->player_index, sequence_length);
 
     usleep(250000);
 
@@ -301,7 +320,10 @@ static enum game_state game_over(struct simon_game *game)
     print_and_log(LOG_INFO, "Game over: reason=%s, final score=%d, average reaction=%ld ms, fastest=%ld ms",
                   game->run.end_reason, game->run.score,
                   average_reaction_ms(&game->run), game->run.fastest_reaction_ms);
-    save_stats(&game->run);
+    if(save_stats(&game->run) == 0)
+        syslog(LOG_INFO, "Statistics saved");
+    else
+        print_and_log(LOG_ERR, "The statistics of this game were not saved");
 
     /* Messages between games go to the system log again */
     closelog();
@@ -358,11 +380,21 @@ static void run_state_machine(struct simon_game *game)
 
 /* ---- The threads ---- */
 
+static void *input_thread_main(void *argument);
+static void *game_thread_main(void *argument);
+
+static struct child_thread threads[THREAD_COUNT] = {
+    [INPUT_THREAD] = {.name = "input thread", .function = input_thread_main},
+    [GAME_THREAD]  = {.name = "game thread",  .function = game_thread_main}
+};
+
 /* Input thread: watches the buttons and puts every press in the queue */
 static void *input_thread_main(void *argument)
 {
     struct simon_game *game = argument;
     struct button_press press;
+
+    syslog(LOG_INFO, "Input thread started");
 
     while(wait_for_button_press(&game->inputs, &press.color) == 0)
     {
@@ -374,8 +406,9 @@ static void *input_thread_main(void *argument)
             break;
     }
 
-    /* Stop request or error: wake the game thread, so it does not wait forever */
-    queue_close(&game->button_presses);
+    /* We get here after a stop request or an error */
+    syslog(LOG_INFO, "Input thread ended");
+    threads[INPUT_THREAD].has_ended = 1;
     return NULL;
 }
 
@@ -384,37 +417,89 @@ static void *game_thread_main(void *argument)
 {
     struct simon_game *game = argument;
 
+    syslog(LOG_INFO, "Game thread started");
+
+    /* After a restart, a LED may still be on from before the error */
+    for(int i = 0; i < LED_COUNT; i++)
+        (void)set_led(&game->leds, (enum led_id)i, 0);
+
     run_state_machine(game);
+
+    /* We get here after a stop request or an error */
+    syslog(LOG_INFO, "Game thread ended");
+    threads[GAME_THREAD].has_ended = 1;
     return NULL;
 }
 
-/* Starts both threads and waits until they finish. Returns -1 on an error */
-static int run_threads(struct simon_game *game)
+static int start_thread(struct child_thread *child, struct simon_game *game)
 {
-    pthread_t input_thread;
-    pthread_t game_thread;
-    int result = 0;
+    child->has_ended = 0;
 
-    if(pthread_create(&input_thread, NULL, input_thread_main, game) != 0)
+    int result = pthread_create(&child->thread, NULL, child->function, game);
+    if(result != 0)
     {
-        print_and_log(LOG_ERR, "Failed to create the input thread");
+        print_and_log(LOG_ERR, "Failed to create the %s: %s", child->name, strerror(result));
         return -1;
     }
 
-    if(pthread_create(&game_thread, NULL, game_thread_main, game) != 0)
+    child->is_running = 1;
+    return 0;
+}
+
+/* Runs in main: once a second, restarts any thread that failed.
+   Returns only after a stop request */
+static void monitor_threads(struct simon_game *game)
+{
+    while(!stop_requested)
     {
-        print_and_log(LOG_ERR, "Failed to create the game thread");
-        result = -1;
+        for(int i = 0; i < THREAD_COUNT; i++)
+        {
+            struct child_thread *child = &threads[i];
+
+            if(child->is_running && !child->has_ended)
+                continue;  /* this thread is fine */
+
+            /* Finish with the old thread before creating a new one in its place */
+            if(child->is_running)
+            {
+                pthread_join(child->thread, NULL);
+                child->is_running = 0;
+            }
+
+            if(stop_requested)  /* it ended because we asked it to */
+                break;
+
+            print_and_log(LOG_ERR, "The %s is not running, restarting it", child->name);
+
+            if(start_thread(child, game) == 0)
+            {
+                child->restart_count++;
+                print_and_log(LOG_WARNING, "The %s was restarted (restart number %d)",
+                              child->name, child->restart_count);
+            }
+        }
+
+        sleep(1);  /* a stop signal ends the sleep early */
     }
-    else
-        pthread_join(game_thread, NULL);  /* wait for the game to end */
+}
 
-    if(!stop_requested)      /* nobody asked to stop, so it ended because of an error */
-        result = -1;
+/* Starts the child threads, watches them, and ends them after a stop request */
+static void run_threads(struct simon_game *game)
+{
+    for(int i = 0; i < THREAD_COUNT; i++)
+        (void)start_thread(&threads[i], game);  /* if this fails, the monitor tries again */
 
-    stop_requested = 1;      /* make sure the input thread ends too */
-    pthread_join(input_thread, NULL);
-    return result;
+    monitor_threads(game);
+    syslog(LOG_INFO, "Stop requested, waiting for the threads to end");
+
+    /* Wake the game thread if it is waiting for a press */
+    queue_close(&game->button_presses);
+
+    for(int i = 0; i < THREAD_COUNT; i++)
+    {
+        if(threads[i].is_running)
+            pthread_join(threads[i].thread, NULL);
+    }
 }
 
 int main(void)
@@ -422,14 +507,15 @@ int main(void)
     struct gpiod_chip *chip = NULL;
     struct simon_game game = {0};
     struct sigaction stop_action = {0};
-    int exit_code = EXIT_SUCCESS;
 
     /* Messages between games go to the system log, not to a game's log */
     openlog("simon_says", LOG_PID, LOG_USER);
 
+    syslog(LOG_INFO, "Program started");
+
     stop_action.sa_handler = handle_stop_signal;
-    sigaction(SIGTERM, &stop_action, NULL);
-    sigaction(SIGINT, &stop_action, NULL);
+    if(sigaction(SIGTERM, &stop_action, NULL) < 0 || sigaction(SIGINT, &stop_action, NULL) < 0)
+        print_and_log(LOG_ERR, "Failed to set the stop signals: %s", strerror(errno));
 
     if(queue_init(&game.button_presses) < 0)
     {
@@ -450,21 +536,14 @@ int main(void)
     wait_for_valid_clock();
     srand((int)time(NULL));
 
-    /* This returns only after a stop request or an error */
-    if(run_threads(&game) == 0)
-    {
-        print_and_log(LOG_INFO, "Stopped");
-        stop_requested = 0;  /* otherwise the animation would end immediately */
-        game_end_animation(&game.leds, &game.buzzer);
-    }
-    else
-    {
-        print_and_log(LOG_ERR, "Game stopped because of an error");
-        exit_code = EXIT_FAILURE;
-    }
+    run_threads(&game);  /* returns only after a stop request */
+
+    print_and_log(LOG_INFO, "Stopped");
+    stop_requested = 0;  /* otherwise the animation would end immediately */
+    game_end_animation(&game.leds, &game.buzzer);
 
     cleanup(&game.leds, &game.inputs, chip, &game.buzzer);
     queue_destroy(&game.button_presses);
     closelog();
-    return exit_code;
+    return EXIT_SUCCESS;
 }

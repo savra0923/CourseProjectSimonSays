@@ -21,13 +21,19 @@ int sound_manager_init(struct pwm_buzzer *buzzer)
         return -1;
     }
 
+    /* If the game crashed during a tone, the buzzer is still on */
+    (void)pwm_disable(buzzer->pwm);
+
     return 0;
 }
 
 int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int duration_ms)
 {
     if(frequency_hz == 0 || buzzer->pwm == NULL)
+    {
+        print_and_log(LOG_ERR, "play_tone: invalid frequency or buzzer");
         return -1;
+    }
 
     if(stop_requested)  /* every animation plays tones, so this ends them early */
         return -1;

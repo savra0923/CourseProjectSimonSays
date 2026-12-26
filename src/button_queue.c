@@ -2,6 +2,8 @@
 #include <time.h>
 
 #include "inc/button_queue.h"
+#include "inc/led_manager.h"
+#include "inc/logger.h"
 
 int queue_init(struct button_queue *queue)
 {
@@ -32,9 +34,12 @@ int queue_init(struct button_queue *queue)
 /* Called by the input thread: add one press */
 void queue_push(struct button_queue *queue, struct button_press press)
 {
+    int is_full;
+
     pthread_mutex_lock(&queue->mutex);
 
-    if(queue->waiting_count < QUEUE_SIZE)  /* if full, drop the press */
+    is_full = (queue->waiting_count == QUEUE_SIZE);
+    if(!is_full)
     {
         int free_index = (queue->oldest_index + queue->waiting_count) % QUEUE_SIZE;
 
@@ -44,6 +49,9 @@ void queue_push(struct button_queue *queue, struct button_press press)
     }
 
     pthread_mutex_unlock(&queue->mutex);
+
+    if(is_full)
+        syslog(LOG_WARNING, "The queue is full, a %s press was dropped", led_name(press.color));
 }
 
 /* Called by the game thread: take the oldest press, sleeping until there is one.
@@ -97,9 +105,15 @@ int queue_pop(struct button_queue *queue, struct button_press *press, int timeou
 /* Forget every waiting press */
 void queue_clear(struct button_queue *queue)
 {
+    int ignored_count;
+
     pthread_mutex_lock(&queue->mutex);
+    ignored_count = queue->waiting_count;
     queue->waiting_count = 0;
     pthread_mutex_unlock(&queue->mutex);
+
+    if(ignored_count > 0)
+        syslog(LOG_INFO, "Ignored %d presses made too early", ignored_count);
 }
 
 /* Announce that no more presses will come */

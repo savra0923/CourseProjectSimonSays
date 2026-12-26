@@ -57,7 +57,10 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
 {
     if(manager == NULL || color < LED_RED || color >= LED_COUNT ||
         !manager->requested[color])
+    {
+        print_and_log(LOG_ERR, "wait_for_button_release: invalid button");
         return -1;
+    }
 
     while(!stop_requested)
     {
@@ -97,7 +100,10 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
         for(int i = 0; i < LED_COUNT; i++) 
         {
             if(!manager->requested[i])
+            {
+                print_and_log(LOG_ERR, "wait_for_button_press: button %d is not initialized", i);
                 return -1;
+            }
 
             int value = gpiod_line_get_value(manager->lines[i]);
             if(value < 0) 
