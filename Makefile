@@ -12,6 +12,7 @@ SRC = src/game_engine.c \
 	  src/stats_manager.c
 
 HEADER = inc/simon_says.h \
+		 inc/game_engine.h \
 		 inc/sound_manager.h \
          inc/input_manager.h \
 		 inc/led_manager.h \

@@ -5,40 +5,14 @@
 #include <time.h>
 #include <gpiod.h>
 
-#include "inc/simon_says.h"
-#include "inc/sound_manager.h"
-#include "inc/input_manager.h"
-#include "inc/led_manager.h"
+#include "inc/game_engine.h"
 #include "inc/logger.h"
-#include "inc/stats_manager.h"
 
 static enum led_id *sequence = NULL;
 static int sequence_length = 0;
 static int sequence_capacity = 10;
 
 volatile sig_atomic_t stop_requested = 0;
-
-/* What the game is doing right now */
-enum game_state {
-    STATE_IDLE,            /* waiting for a player */
-    STATE_START_GAME,      /* new log file and start animation */
-    STATE_SHOW_SEQUENCE,   /* add one color and show the whole sequence */
-    STATE_WAIT_FOR_INPUT,  /* waiting for the player to press a button */
-    STATE_CHECK_INPUT,     /* was it the right button? */
-    STATE_GAME_OVER,       /* animation, score and statistics */
-    STATE_EXIT             /* stop request or error: leave the program */
-};
-
-/* Everything the states need to share */
-struct simon_game {
-    struct led_manager leds;
-    struct input_manager inputs;
-    struct pwm_buzzer buzzer;
-    struct run_stats run;   /* statistics of the current game */
-    int player_index;       /* which color of the sequence the player must press now */
-    enum led_id pressed;    /* the last button pressed */
-    long reaction_ms;       /* how long that press took */
-};
 
 int initialize_sequence(void)
 {
