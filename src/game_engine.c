@@ -58,6 +58,18 @@ static int game_end_animation(struct led_manager *leds, struct pwm_buzzer *buzze
     return 0;
 }
 
+/* Two short rising tones: the player finished the round.
+   They are higher than the color tones, so they sound different */
+static int play_success_sound(struct pwm_buzzer *buzzer)
+{
+    if(play_tone(buzzer, 1047, SHORT_BEEP_MS) < 0)
+        return -1;
+
+    usleep(BEEP_GAP_MS * 1000);
+
+    return play_tone(buzzer, 1319, SHORT_BEEP_MS);
+}
+
 static int game_start_animation(struct led_manager *leds, struct pwm_buzzer *buzzer)
 {
     /* First: Light each LED in order, twice */
@@ -316,8 +328,16 @@ static enum game_state check_input(struct simon_game *game)
 
     usleep(250000);
 
-    if(game->player_index == sequence_length)
-        return STATE_SHOW_SEQUENCE;   /* finished this level */
+    if(game->player_index == sequence_length)   /* finished this level */
+    {
+        syslog(LOG_INFO, "Level %d completed", sequence_length);
+
+        if(play_success_sound(&game->buzzer) < 0)
+            return STATE_EXIT;
+
+        usleep(500000);  /* a pause before the next sequence */
+        return STATE_SHOW_SEQUENCE;
+    }
 
     return STATE_WAIT_FOR_INPUT;      /* more colors to press */
 }
