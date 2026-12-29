@@ -42,6 +42,7 @@ $(TARGET): $(SRC) $(HEADER)
 install: $(TARGET)
 	install -D -m 0755 $(TARGET) $(DESTDIR)/usr/bin/game_engine
 	install -D -m 0644 system/simon_says.conf $(DESTDIR)/etc/rsyslog.d/simon_says.conf
+	install -D -m 0600 system/monitrc $(DESTDIR)/etc/monitrc
 
 clean:
 	rm -f $(TARGET)

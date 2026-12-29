@@ -1,12 +1,15 @@
 /* The main process. It does not play: it starts the game in a child process,
-   watches it, and starts it again if it crashes or gets stuck. */
+   watches it, and starts it again if it crashes or gets stuck.
+   monit watches this process. */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -14,6 +17,7 @@
 #include "inc/watchdog.h"
 #include "inc/logger.h"
 
+#define ALIVE_FILE "/var/run/game_engine.alive"  /* the same file as in system/monitrc */
 #define PROCESS_STOP_WAIT_MS 10000   /* after SIGTERM, wait this long before SIGKILL */
 #define PROCESS_CHECK_MS 200
 #define SECONDS_BEFORE_RESTART 2
@@ -26,6 +30,18 @@ static void handle_stop_signal(int signal_number)
 {
     (void)signal_number;
     stop_requested = 1;
+}
+
+/* "The main process is alive": updates the time of a file that monit checks */
+static void tell_monit_we_are_alive(void)
+{
+    int file = open(ALIVE_FILE, O_WRONLY | O_CREAT, 0644);
+
+    if(file < 0)
+        return;  /* monit will notice that the file is old */
+
+    futimens(file, NULL);  /* NULL = now */
+    close(file);
 }
 
 /* Returns the child's PID, or -1 on an error */
@@ -58,6 +74,9 @@ static pid_t start_game_process(void)
 static int reap_game_process(pid_t pid)
 {
     int status;
+
+    tell_monit_we_are_alive();  /* we get here several times a second */
+
     pid_t result = waitpid(pid, &status, WNOHANG);
 
     if(result == 0 || (result < 0 && errno == EINTR))

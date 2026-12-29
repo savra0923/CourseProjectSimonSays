@@ -1,0 +1,24 @@
+# monit watches the game's main process, and starts it again if it dies or freezes.
+# Installed as /etc/monitrc. monit refuses to read it unless only root can (mode 0600)
+
+set daemon 5 with start delay 10      # check every 5 seconds, 10 seconds after monit starts
+set log syslog
+set pidfile /var/run/monit.pid
+set idfile /var/run/monit.id
+set statefile /var/run/monit.state
+
+# Lets the "monit" command talk to the running monit, for example "monit status"
+set httpd unixsocket /var/run/monit.sock
+    allow localhost
+
+# 1. Is the main process running?
+check process simon_says with pidfile /var/run/game_engine.pid
+    group simon_says
+    start program = "/etc/init.d/S99simon_says start"
+    stop program = "/etc/init.d/S99simon_says stop" with timeout 40 seconds
+
+# 2. Is it alive, and not frozen? It updates this file all the time
+check file simon_says_alive with path /var/run/game_engine.alive
+    group simon_says
+    if does not exist then alert
+    if timestamp > 20 seconds for 2 cycles then exec "/etc/init.d/S99simon_says restart"

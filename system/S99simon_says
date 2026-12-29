@@ -6,6 +6,7 @@
 DAEMON="game_engine"
 PIDFILE="/var/run/$DAEMON.pid"
 GAME="/usr/bin/$DAEMON"
+ALIVE_FILE="/var/run/$DAEMON.alive"   # the game updates it, monit checks it
 
 # /var/log is in RAM, so the game's logs are really kept on the SD card,
 # and /var/log/simon_says is a link to them
@@ -16,6 +17,17 @@ link_logs() {
 	mkdir -p "$LOGS_ON_SD"
 	# The link disappears at every reboot, so create it if it is not there
 	[ -e "$LOGS_LINK" ] || ln -s "$LOGS_ON_SD" "$LOGS_LINK"
+}
+
+# Tells monit to watch the game, or to leave it alone. Without this, monit would
+# start the game again after we stop it.
+# When monit itself runs this script, it sets MONIT_SERVICE, and we do nothing
+tell_monit() {
+	[ -n "$MONIT_SERVICE" ] || monit -g simon_says "$1" >/dev/null 2>&1
+}
+
+is_running() {
+	start-stop-daemon --stop --test --quiet --pidfile "$PIDFILE" --exec "$GAME"
 }
 
 start() {
@@ -29,10 +41,12 @@ start() {
 	else
 		echo "FAIL"
 	fi
+	tell_monit monitor
 	return "$status"
 }
 
 stop() {
+	tell_monit unmonitor
 	printf 'Stopping %s: ' "$DAEMON"
 	start-stop-daemon --stop --pidfile "$PIDFILE" --exec "$GAME"
 	status=$?
@@ -41,12 +55,18 @@ stop() {
 	else
 		echo "FAIL"
 	fi
-	# Wait until the game really finished
-	while start-stop-daemon --stop --test --quiet --pidfile "$PIDFILE" \
-		--exec "$GAME"; do
-		sleep 0.1
+	# Wait until the game really finished. If it is frozen, kill it
+	waited=0
+	while is_running; do
+		if [ "$waited" -eq 15 ]; then
+			echo "$DAEMON does not respond, killing it"
+			start-stop-daemon --stop --signal KILL --quiet \
+				--pidfile "$PIDFILE" --exec "$GAME"
+		fi
+		sleep 1
+		waited=$((waited + 1))
 	done
-	rm -f "$PIDFILE"
+	rm -f "$PIDFILE" "$ALIVE_FILE"   # an old file would look like a frozen game
 	return "$status"
 }
 
