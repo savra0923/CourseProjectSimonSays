@@ -19,7 +19,7 @@
 #define IDLE_WAIT_MS 1000
 
 #define EARLIEST_VALID_TIME 1767225600  /* 2026-01-01: an earlier clock is not set yet */
-#define MAX_CLOCK_WAIT_SECONDS 20
+#define MAX_CLOCK_WAIT_SECONDS 10
 
 /* Becomes 1 when we are asked to stop (init.d stop, or Ctrl+C).
    atomic: it is safe to use from several threads and from the signal handler */
