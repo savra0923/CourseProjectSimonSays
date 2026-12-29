@@ -5,6 +5,7 @@
 
 #include "inc/input_manager.h"
 #include "inc/logger.h"
+#include "inc/watchdog.h"
 
 static const unsigned int button_gpios[LED_COUNT] = {21, 20, 16, 19};
 
@@ -64,6 +65,8 @@ int wait_for_button_release(struct input_manager *manager, enum led_id color)
 
     while(!stop_requested)
     {
+        watchdog_beat(INPUT_THREAD);
+
         int value = gpiod_line_get_value(manager->lines[color]);
         if(value < 0) 
         {
@@ -97,6 +100,8 @@ int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
 
     while(!stop_requested)
     {
+        watchdog_beat(INPUT_THREAD);
+
         for(int i = 0; i < LED_COUNT; i++) 
         {
             if(!manager->requested[i])

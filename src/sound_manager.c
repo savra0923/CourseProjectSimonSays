@@ -96,6 +96,12 @@ int play_color_sound(struct pwm_buzzer *buzzer, enum led_id color)
 }
 
 
+void stop_tone(struct pwm_buzzer *buzzer)
+{
+    if(buzzer->pwm != NULL)
+        (void)pwm_disable(buzzer->pwm);
+}
+
 void cleanup_buzzer(struct pwm_buzzer *buzzer)
 {
     if (buzzer->pwm == NULL)

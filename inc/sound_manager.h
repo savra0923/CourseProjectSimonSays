@@ -19,6 +19,7 @@ struct pwm_buzzer
 int sound_manager_init(struct pwm_buzzer *buzzer);
 int play_color_sound(struct pwm_buzzer *buzzer, enum led_id color);
 int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int duration_ms);
+void stop_tone(struct pwm_buzzer *buzzer);
 void cleanup_buzzer(struct pwm_buzzer *buzzer);
 
 #endif

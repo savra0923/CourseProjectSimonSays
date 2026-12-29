@@ -16,7 +16,7 @@
 
 #define INITIAL_SEQUENCE_CAPACITY 5
 #define RESPONSE_TIMEOUT_MS 5000
-#define WAIT_FOREVER -1
+#define IDLE_WAIT_MS 1000
 
 #define EARLIEST_VALID_TIME 1767225600  /* 2026-01-01: an earlier clock is not set yet */
 #define MAX_CLOCK_WAIT_SECONDS 20

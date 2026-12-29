@@ -5,7 +5,7 @@
 
 #define MAX_MESSAGE_LENGTH 256
 
-#define LOGS_FOLDER "/root/simon_says/logs"  /* the same folder as in rsyslog.conf */
+#define LOGS_FOLDER "/var/log/simon_says"  /* the same folder as in system/simon_says.conf */
 #define MAX_GAME_LOGS 10
 
 /* Connects to syslog with a name that includes the start time, for example

@@ -54,8 +54,13 @@ void queue_push(struct button_queue *queue, struct button_press press)
         syslog(LOG_WARNING, "The queue is full, a %s press was dropped", led_name(press.color));
 }
 
+/* Cancellation handler of queue_pop */
+static void unlock_mutex(void *mutex)
+{
+    pthread_mutex_unlock(mutex);
+}
+
 /* Called by the game thread: take the oldest press, sleeping until there is one.
-   timeout_ms: how long to wait, or WAIT_FOREVER.
    Returns 0 on success, QUEUE_TIMEOUT if no press came in time, -1 if the queue is closed. */
 int queue_pop(struct button_queue *queue, struct button_press *press, int timeout_ms)
 {
@@ -65,26 +70,21 @@ int queue_pop(struct button_queue *queue, struct button_press *press, int timeou
 
     /* The moment to give up: now + timeout_ms */
     clock_gettime(CLOCK_MONOTONIC, &deadline);
-    if(timeout_ms != WAIT_FOREVER)
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (timeout_ms % 1000) * 1000000L;
+    if(deadline.tv_nsec >= 1000000000L)
     {
-        deadline.tv_sec += timeout_ms / 1000;
-        deadline.tv_nsec += (timeout_ms % 1000) * 1000000L;
-        if(deadline.tv_nsec >= 1000000000L)
-        {
-            deadline.tv_sec++;
-            deadline.tv_nsec -= 1000000000L;
-        }
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
     }
 
     pthread_mutex_lock(&queue->mutex);
 
+    /* If we are cancelled while waiting, we hold the mutex and must unlock it */
+    pthread_cleanup_push(unlock_mutex, &queue->mutex);
+
     while(queue->waiting_count == 0 && !queue->is_closed && wait_result != ETIMEDOUT)
-    {
-        if(timeout_ms == WAIT_FOREVER)
-            pthread_cond_wait(&queue->queue_changed, &queue->mutex);
-        else
-            wait_result = pthread_cond_timedwait(&queue->queue_changed, &queue->mutex, &deadline);
-    }
+        wait_result = pthread_cond_timedwait(&queue->queue_changed, &queue->mutex, &deadline);
 
     if(queue->is_closed)
         result = -1;
@@ -98,7 +98,7 @@ int queue_pop(struct button_queue *queue, struct button_press *press, int timeou
         result = 0;
     }
 
-    pthread_mutex_unlock(&queue->mutex);
+    pthread_cleanup_pop(1);  /* 1 = run the handler now, which unlocks the mutex */
     return result;
 }
 

@@ -5,9 +5,21 @@
 
 DAEMON="game_engine"
 PIDFILE="/var/run/$DAEMON.pid"
-GAME="/root/simon_says/$DAEMON"
+GAME="/usr/bin/$DAEMON"
+
+# /var/log is in RAM, so the game's logs are really kept on the SD card,
+# and /var/log/simon_says is a link to them
+LOGS_LINK="/var/log/simon_says"
+LOGS_ON_SD="/root/simon_says/logs"
+
+link_logs() {
+	mkdir -p "$LOGS_ON_SD"
+	# The link disappears at every reboot, so create it if it is not there
+	[ -e "$LOGS_LINK" ] || ln -s "$LOGS_ON_SD" "$LOGS_LINK"
+}
 
 start() {
+	link_logs
 	printf 'Starting %s: ' "$DAEMON"
 	start-stop-daemon --start --background --make-pidfile \
 		--pidfile "$PIDFILE" --exec "$GAME"
