@@ -29,6 +29,8 @@ int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
     {
         manager->lines[i] = NULL;
         manager->requested[i] = 0;
+        manager->is_down[i] = 0;
+        manager->changed_at_ms[i] = 0;
     }
 
     for (int i = 0; i < LED_COUNT; i++) 
@@ -54,91 +56,97 @@ int initialize_buttons(struct gpiod_chip *chip, struct input_manager *manager)
     return 0;
 }
 
-int wait_for_button_release(struct input_manager *manager, enum led_id color)
+/* Returns 1 if the button is down, 0 if it is up, -1 on an error */
+static int read_button(struct input_manager *manager, enum led_id color)
 {
-    if(manager == NULL || color < LED_RED || color >= LED_COUNT ||
-        !manager->requested[color])
+    int value = gpiod_line_get_value(manager->lines[color]);
+
+    if(value < 0)
     {
-        print_and_log(LOG_ERR, "wait_for_button_release: invalid button");
+        print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
         return -1;
     }
 
-    while(!stop_requested)
-    {
-        watchdog_beat(INPUT_THREAD);
-
-        int value = gpiod_line_get_value(manager->lines[color]);
-        if(value < 0) 
-        {
-            print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
-            return -1;
-        }
-
-        if(value == 1) 
-        {
-            usleep(DEBOUNCE_MS * 1000);
-            value = gpiod_line_get_value(manager->lines[color]);
-            if(value < 0) 
-            {
-                print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
-                return -1;
-            }
-            if(value == 1)
-                return 0;
-        }
-
-        usleep(POLL_INTERVAL_MS * 1000);
-    }
-
-    return -1;  /* asked to stop */
+    return value == 0;  /* pull-up: 0 means pressed */
 }
 
-int wait_for_button_press(struct input_manager *manager, enum led_id *pressed)
+/* Looks at the buttons once, without waiting.
+   Holding a button counts as one press, because only a change from up to down counts.
+   Returns NEW_PRESS, NO_PRESS, or -1 on an error */
+int check_buttons(struct input_manager *manager, enum led_id *pressed)
 {
-    if(manager == NULL || pressed == NULL)
-        return -1;
+    long now_ms = current_time_ms();
 
-    while(!stop_requested)
+    for(int i = 0; i < LED_COUNT; i++)
     {
-        watchdog_beat(INPUT_THREAD);
+        int is_down = read_button(manager, (enum led_id)i);
 
-        for(int i = 0; i < LED_COUNT; i++) 
+        if(is_down < 0)
+            return -1;
+
+        if(is_down == manager->is_down[i])
         {
-            if(!manager->requested[i])
-            {
-                print_and_log(LOG_ERR, "wait_for_button_press: button %d is not initialized", i);
-                return -1;
-            }
-
-            int value = gpiod_line_get_value(manager->lines[i]);
-            if(value < 0) 
-            {
-                print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
-                return -1;
-            }
-
-            if(value == 0) 
-            {
-                usleep(DEBOUNCE_MS * 1000);
-                value = gpiod_line_get_value(manager->lines[i]);
-                if(value < 0) 
-                {
-                    print_and_log(LOG_ERR, "Failed to read button GPIO: %s", strerror(errno));
-                    return -1;
-                }
-
-                if(value == 0) 
-                {
-                    *pressed = (enum led_id)i;
-                    return 0;
-                }
-            }
+            manager->changed_at_ms[i] = 0;  /* nothing changed */
+            continue;
         }
+
+        if(manager->changed_at_ms[i] == 0)
+            manager->changed_at_ms[i] = now_ms;
+
+        if(now_ms - manager->changed_at_ms[i] < DEBOUNCE_MS)
+            continue;  /* too early to know if it is a real change */
+
+        manager->is_down[i] = is_down;
+        manager->changed_at_ms[i] = 0;
+
+        if(is_down)
+        {
+            *pressed = (enum led_id)i;
+            return NEW_PRESS;
+        }
+    }
+
+    return NO_PRESS;
+}
+
+/* Waits for a new press, up to timeout_ms.
+   Returns NEW_PRESS, NO_PRESS if the time passed, or -1 on an error or a stop request */
+int wait_for_button_press(struct input_manager *manager, enum led_id *pressed, int timeout_ms)
+{
+    long deadline_ms = current_time_ms() + timeout_ms;
+
+    while(current_time_ms() < deadline_ms)
+    {
+        watchdog_beat(GAME);  /* waiting is normal, we are not stuck */
+
+        if(stop_requested)
+            return -1;
+
+        int result = check_buttons(manager, pressed);
+        if(result != NO_PRESS)
+            return result;
 
         usleep(POLL_INTERVAL_MS * 1000);
     }
 
-    return -1;  /* asked to stop */
+    return NO_PRESS;
+}
+
+/* A button that is already down now will not count as a new press */
+int ignore_held_buttons(struct input_manager *manager)
+{
+    for(int i = 0; i < LED_COUNT; i++)
+    {
+        int is_down = read_button(manager, (enum led_id)i);
+
+        if(is_down < 0)
+            return -1;
+
+        manager->is_down[i] = is_down;
+        manager->changed_at_ms[i] = 0;
+    }
+
+    return 0;
 }
 
 void cleanup_buttons(struct input_manager *manager)

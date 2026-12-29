@@ -4,7 +4,6 @@
 #include "simon_says.h"
 #include "led_manager.h"
 #include "input_manager.h"
-#include "button_queue.h"
 #include "sound_manager.h"
 #include "stats_manager.h"
 
@@ -19,24 +18,21 @@ enum game_state {
     STATE_EXIT             /* stop request or error: leave the program */
 };
 
-/* Everything the states and the two threads need to share */
+/* Everything the states need to share */
 struct simon_game {
     struct led_manager leds;
-    struct input_manager inputs;         /* used only by the input thread */
-    struct button_queue button_presses;  /* from the input thread to the game thread */
+    struct input_manager inputs;
     struct pwm_buzzer buzzer;
     struct run_stats run;   /* statistics of the current game */
     int player_index;       /* which color of the sequence the player must press now */
     enum led_id pressed;    /* the last button pressed */
     long reaction_ms;       /* how long that press took */
+    int has_next_press;     /* 1 = the player already pressed the next button */
+    enum led_id next_press; /* which button that was */
 };
 
 /* The whole game, from opening the hardware to closing it. Runs in the child process.
    Returns the exit code */
 int run_game(void);
-
-/* Used by the game thread */
-void run_state_machine(struct simon_game *game);
-void turn_off_outputs(struct simon_game *game);
 
 #endif

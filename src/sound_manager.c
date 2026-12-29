@@ -27,44 +27,45 @@ int sound_manager_init(struct pwm_buzzer *buzzer)
     return 0;
 }
 
-int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int duration_ms)
+/* Starts a tone and returns immediately. It plays until stop_tone() */
+int start_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz)
 {
     if(frequency_hz == 0 || buzzer->pwm == NULL)
     {
-        print_and_log(LOG_ERR, "play_tone: invalid frequency or buzzer");
+        print_and_log(LOG_ERR, "start_tone: invalid frequency or buzzer");
         return -1;
     }
 
     if(stop_requested)  /* every animation plays tones, so this ends them early */
         return -1;
 
-    if(pwm_disable(buzzer->pwm) < 0) 
-    {
-        print_and_log(LOG_ERR, "Failed to disable PWM: %s", pwm_errmsg(buzzer->pwm));
+    if(stop_tone(buzzer) < 0)
         return -1;
-    }
 
-    if(pwm_set_frequency(buzzer->pwm, frequency_hz) < 0) 
+    if(pwm_set_frequency(buzzer->pwm, frequency_hz) < 0)
     {
         print_and_log(LOG_ERR, "Failed to set PWM frequency: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
-    if (pwm_set_duty_cycle(buzzer->pwm, 0.50) < 0) 
+    if(pwm_set_duty_cycle(buzzer->pwm, 0.50) < 0)
     {
         print_and_log(LOG_ERR, "Failed to set PWM duty cycle: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
-    if(pwm_enable(buzzer->pwm) < 0) 
+    if(pwm_enable(buzzer->pwm) < 0)
     {
         print_and_log(LOG_ERR, "Failed to enable PWM: %s", pwm_errmsg(buzzer->pwm));
         return -1;
     }
 
-    usleep(duration_ms * 1000);
+    return 0;
+}
 
-    if(pwm_disable(buzzer->pwm) < 0) 
+int stop_tone(struct pwm_buzzer *buzzer)
+{
+    if(pwm_disable(buzzer->pwm) < 0)
     {
         print_and_log(LOG_ERR, "Failed to disable PWM: %s", pwm_errmsg(buzzer->pwm));
         return -1;
@@ -73,33 +74,38 @@ int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int
     return 0;
 }
 
-int play_color_sound(struct pwm_buzzer *buzzer, enum led_id color)
+/* Plays a whole tone and returns when it ends */
+int play_tone(struct pwm_buzzer *buzzer, unsigned int frequency_hz, unsigned int duration_ms)
 {
-    switch (color)
+    if(start_tone(buzzer, frequency_hz) < 0)
+        return -1;
+
+    usleep(duration_ms * 1000);
+    return stop_tone(buzzer);
+}
+
+/* Each color has its own tone */
+int start_color_sound(struct pwm_buzzer *buzzer, enum led_id color)
+{
+    switch(color)
     {
-        case LED_RED:
-            return play_tone(buzzer, 440, 200);
-
-        case LED_GREEN:
-            return play_tone(buzzer, 523, 200);
-
-        case LED_BLUE:
-            return play_tone(buzzer, 659, 200);
-
-        case LED_YELLOW:
-            return play_tone(buzzer, 784, 200);
-
+        case LED_RED:    return start_tone(buzzer, 440);
+        case LED_GREEN:  return start_tone(buzzer, 523);
+        case LED_BLUE:   return start_tone(buzzer, 659);
+        case LED_YELLOW: return start_tone(buzzer, 784);
         default:
             print_and_log(LOG_ERR, "Unknown color");
             return -1;
     }
 }
 
-
-void stop_tone(struct pwm_buzzer *buzzer)
+int play_color_sound(struct pwm_buzzer *buzzer, enum led_id color)
 {
-    if(buzzer->pwm != NULL)
-        (void)pwm_disable(buzzer->pwm);
+    if(start_color_sound(buzzer, color) < 0)
+        return -1;
+
+    usleep(COLOR_SOUND_MS * 1000);
+    return stop_tone(buzzer);
 }
 
 void cleanup_buzzer(struct pwm_buzzer *buzzer)

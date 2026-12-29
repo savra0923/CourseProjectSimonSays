@@ -31,8 +31,8 @@ static void handle_stop_signal(int signal_number)
 /* Returns the child's PID, or -1 on an error */
 static pid_t start_game_process(void)
 {
-    watchdog_beat(GAME_PROCESS);  /* start counting from now */
-    fflush(stdout);               /* otherwise the child may print our text again */
+    watchdog_beat(WATCHDOG_THREAD);  /* start counting from now */
+    fflush(stdout);                  /* otherwise the child may print our text again */
 
     pid_t pid = fork();
 
@@ -105,9 +105,9 @@ static void watch_game_process(pid_t pid)
             return;
         }
 
-        if(watchdog_is_stuck(GAME_PROCESS, PROCESS_TIMEOUT_MS))
+        if(watchdog_is_stuck(WATCHDOG_THREAD, WATCHDOG_THREAD_TIMEOUT_MS))
         {
-            print_and_log(LOG_ERR, "Watchdog: the game process is stuck");
+            print_and_log(LOG_ERR, "The watchdog thread is stuck, ending the game process");
             end_game_process(pid);
             return;
         }

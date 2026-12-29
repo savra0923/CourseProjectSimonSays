@@ -6,22 +6,18 @@ TARGET = bin/game_engine
 
 SRC = src/main.c \
 	  src/watchdog.c \
-	  src/thread_manager.c \
 	  src/game_engine.c \
 	  src/sound_manager.c \
       src/input_manager.c \
-	  src/button_queue.c \
 	  src/led_manager.c \
 	  src/logger.c \
 	  src/stats_manager.c
 
 HEADER = inc/simon_says.h \
 		 inc/game_engine.h \
-		 inc/thread_manager.h \
 		 inc/watchdog.h \
 		 inc/sound_manager.h \
          inc/input_manager.h \
-		 inc/button_queue.h \
 		 inc/led_manager.h \
 		 inc/logger.h \
 		 inc/stats_manager.h
